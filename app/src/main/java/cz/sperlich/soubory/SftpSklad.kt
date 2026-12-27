@@ -1,5 +1,6 @@
 package cz.sperlich.soubory
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.SftpException
 import java.io.IOException
@@ -59,6 +60,21 @@ class SftpSklad(private val koren: String, private val pripoj: () -> ChannelSftp
     override fun smaz(cesta: String) = w().rm(u(cesta))
     override fun smazSlozku(cesta: String) = w().rmdir(u(cesta))
     override fun nastavCas(cesta: String, ms: Long) = w().setMtime(u(cesta), (ms / 1000).toInt())
+
+    /** SFTP samo zápis na disk potvrdit neumí, zkusí se příkaz sync. Bez shellu vrátí false a volající čeká. */
+    override fun potvrd(): Boolean = runCatching {
+        val e = w().session.openChannel("exec") as ChannelExec
+        try {
+            e.setCommand("sync")
+            e.inputStream = null
+            e.connect(15000)
+            val konec = System.currentTimeMillis() + 180_000
+            while (!e.isClosed && System.currentTimeMillis() < konec) Thread.sleep(50)
+            e.isClosed && e.exitStatus == 0
+        } finally {
+            e.disconnect()
+        }
+    }.getOrDefault(false)
 
     override fun zavri() {
         odpoj(cteni); odpoj(zapis)

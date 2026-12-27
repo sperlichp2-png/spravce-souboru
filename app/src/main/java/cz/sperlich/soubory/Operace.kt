@@ -153,8 +153,10 @@ object Soubory {
                         o.write(buf, 0, n)
                         pricti(n.toLong())
                     }
+                    o.fd.sync()
                 }
             }
+            if (c.length() != z.length()) throw IOException("${z.name} se nezkopíroval celý")
             c.setLastModified(z.lastModified())
         }
     }

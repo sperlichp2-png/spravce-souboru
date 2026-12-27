@@ -26,8 +26,12 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.security.DigestInputStream
+import java.security.DigestOutputStream
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -93,6 +97,9 @@ object Trezor {
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
     private fun zB64(s: String) = Base64.decode(s, Base64.NO_WRAP)
 
+    /** Zápis, který je po návratu opravdu na disku – jinak by výpadek mohl nechat prázdný soubor. */
+    private fun zapisNaDisk(f: File, b: ByteArray) = FileOutputStream(f).use { it.write(b); it.fd.sync() }
+
     private fun ulozKlic(pin: String, master: ByteArray) {
         val salt = Krypto.nahodne(16)
         val iv = Krypto.nahodne(12)
@@ -102,7 +109,7 @@ object Trezor {
         val o = JSONObject().put("verze", 1).put("salt", b64(salt)).put("iter", ITERACE)
             .put("iv", b64(iv)).put("klic", b64(zabaleny))
         val tmp = File(slozka, "klic.json.tmp")
-        tmp.writeText(o.toString())
+        zapisNaDisk(tmp, o.toString().toByteArray())
         if (!tmp.renameTo(klicSoubor)) throw IOException("Nepodařilo se uložit klíč trezoru")
     }
 
@@ -188,7 +195,7 @@ object Trezor {
             )
         }
         val tmp = File(slozka, "index.bin.tmp")
-        tmp.writeBytes(Krypto.zasifrovatBajty(a.toString().toByteArray(), k))
+        zapisNaDisk(tmp, Krypto.zasifrovatBajty(a.toString().toByteArray(), k))
         if (!tmp.renameTo(indexSoubor)) throw IOException("Nepodařilo se uložit seznam trezoru")
     }
 
@@ -298,12 +305,21 @@ object Trezor {
             val cil = File(data, "$id.bin")
             var delka = 0L
             try {
+                val otisk = MessageDigest.getInstance("SHA-256")
                 z.otevrit().use { i ->
                     FileOutputStream(cil).use { o ->
-                        Krypto.sifrovat(i, o, k) { delka += it; hotovo += it; Prubeh.krok(hotovo, celkem) }
+                        Krypto.sifrovat(DigestInputStream(i, otisk), o, k) { delka += it; hotovo += it; Prubeh.krok(hotovo, celkem) }
                         o.fd.sync()
                     }
                 }
+                // Originál se smaže, jen když jde zašifrovaná kopie přečíst a je shodná.
+                if (z.delka >= 0 && delka != z.delka) throw IOException("${z.jmeno} se nenačetl celý")
+                val zpet = MessageDigest.getInstance("SHA-256")
+                FileInputStream(cil).use { Krypto.desifrovat(it, DigestOutputStream(object : OutputStream() {
+                    override fun write(b: Int) {}
+                    override fun write(b: ByteArray, off: Int, len: Int) {}
+                }, zpet), k) }
+                if (!zpet.digest().contentEquals(otisk.digest())) throw IOException("Kontrola souboru ${z.jmeno} neprošla")
             } catch (e: Exception) {
                 cil.delete()
                 throw e
@@ -327,7 +343,7 @@ object Trezor {
     private fun desifrovatDo(p: VTrezoru, cil: File) {
         val k = klic ?: throw IOException("Trezor je zamčený")
         try {
-            FileInputStream(File(data, "${p.id}.bin")).use { i -> FileOutputStream(cil).use { o -> Krypto.desifrovat(i, o, k) } }
+            FileInputStream(File(data, "${p.id}.bin")).use { i -> FileOutputStream(cil).use { o -> Krypto.desifrovat(i, o, k); o.fd.sync() } }
         } catch (e: Exception) {
             cil.delete()
             throw e

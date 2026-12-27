@@ -240,8 +240,11 @@ object Nas {
             l.mkdirs()
             for (e in polozky(ch, c)) stahniStrom(ch, spoj(c, e.filename), e.attrs.isDir, File(l, e.filename), pricti)
         } else {
-            l.outputStream().use { out -> ch.get(c, out, Monitor(pricti)) }
+            val delka = ch.stat(c).size
+            java.io.FileOutputStream(l).use { out -> ch.get(c, out, Monitor(pricti)); out.fd.sync() }
             if (Prubeh.zruseno) throw Zruseno()
+            // Po přesunu se zdroj na NAS maže, kopie proto musí být celá.
+            if (l.length() != delka) throw java.io.IOException("${l.name} se nestáhl celý")
         }
     }
 
@@ -294,6 +297,7 @@ object Nas {
                 runCatching { ch.rm(c) }
                 throw Zruseno()
             }
+            if (ch.stat(c).size != f.length()) throw java.io.IOException("${f.name} se nenahrál celý")
         }
     }
 

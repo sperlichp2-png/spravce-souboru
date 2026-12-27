@@ -82,6 +82,21 @@ object Zamky {
 
     fun stranka(ctx: Context): ByteArray = ctx.assets.open("odemknout.html").use { it.readBytes() }
 
+    // Kopie klice.json v telefonu (zabalená kódem, sama nic neotevře) pro případ, že se soubor na NAS poškodí.
+
+    private fun klicKopie(m: Misto) = "kopie." + when (m) {
+        is Misto.Lok -> m.f.absolutePath
+        is Misto.Vzd -> m.p.id + ":" + m.cesta
+    }
+
+    fun kopieKlice(ctx: Context, m: Misto): String? = prefs(ctx).getString(klicKopie(m), null)
+
+    fun ulozKopiiKlice(ctx: Context, m: Misto, s: Sklad) {
+        runCatching { Zamek.nactiKlic(s).toString() }.onSuccess { prefs(ctx).edit().putString(klicKopie(m), it).apply() }
+    }
+
+    fun smazKopiiKlice(ctx: Context, m: Misto) { prefs(ctx).edit().remove(klicKopie(m)).apply() }
+
     // ---------- otisk prstu: hlavní klíč složky zašifrovaný klíčem z čipu, který uvolní jen otisk ----------
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("zamky", Context.MODE_PRIVATE)

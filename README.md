@@ -10,6 +10,7 @@ Vlastní správce souborů pro Android (Poco M6 Pro).
   a dá se (zašifrovaný) zálohovat FolderSyncem na NAS.
 - **Zamčené složky** v telefonu i na NAS – zašifruje se obsah, názvy i podsložky přímo na místě,
   odemyká se kódem nebo otiskem prstu. Podrž složku → „Zamknout složku“.
+  Originály se mažou zvlášť, na potvrzení a po porovnání obsahu. Nenahrazuje zálohu.
   Na počítači se otevře souborem `ODEMKNOUT.html`, který v ní leží (Chrome, Edge, Firefox; jen čtení).
 - **NAS přes SFTP** (Raspberry Pi + OpenMediaVault) – procházení, stahování, nahrávání, mazání
 

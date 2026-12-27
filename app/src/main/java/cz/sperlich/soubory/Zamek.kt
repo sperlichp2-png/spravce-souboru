@@ -50,6 +50,8 @@ interface Sklad {
     fun smaz(cesta: String)
     fun smazSlozku(cesta: String)
     fun nastavCas(cesta: String, ms: Long)
+    /** Donutí úložiště zapsat všechno z paměti na disk. false = neumí to potvrdit. */
+    fun potvrd(): Boolean
     fun zavri() {}
 }
 
@@ -82,15 +84,24 @@ class LokalniSklad(private val koren: File) : Sklad {
     override fun smaz(cesta: String) { if (!f(cesta).delete()) throw IOException("Nelze smazat $cesta") }
     override fun smazSlozku(cesta: String) = smaz(cesta)
     override fun nastavCas(cesta: String, ms: Long) { f(cesta).setLastModified(ms) }
+    override fun potvrd(): Boolean = runCatching {
+        ProcessBuilder("sync").redirectErrorStream(true).start().waitFor() == 0
+    }.getOrDefault(false)
 }
 
-/** Položka v zamčené složce. Prázdné id = prázdná podsložka. */
-data class VZamku(val id: String, val cesta: String, val velikost: Long, val zmeneno: Long) {
+/** Položka v zamčené složce. Prázdné id = prázdná podsložka. orig = kde ležel nezašifrovaný originál. */
+data class VZamku(val id: String, val cesta: String, val velikost: Long, val zmeneno: Long, val orig: String = cesta) {
     val slozka get() = id.isEmpty()
     val jmeno get() = cesta.substringAfterLast('/')
 }
 
 class VolnySoubor(val cesta: String, val velikost: Long, val zmeneno: Long)
+
+/** Co ve složce zbývá: nezašifrované soubory, originály už zašifrovaných a zašifrované soubory mimo seznam. */
+class StavZamku(val nezasifrovane: Int, val originaly: Int, val sirotci: Int)
+
+/** Jeden vadný soubor nezastaví ostatní; co se nepovedlo, je v [chyby]. */
+class Vysledek(val hotovo: Int, val chyby: List<String>)
 
 typealias Krok = (hotovo: Long, celkem: Long) -> Unit
 
@@ -110,12 +121,20 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         private const val KLIC2 = "$SLOZKA/klic-2.json"
         private const val INDEX = "$SLOZKA/index.bin"
         private const val INDEX_ZAL = "$SLOZKA/index.zal"
+        private const val POSKOZENE = "$SLOZKA/poskozene"
+        private const val VAROVANI = "$SLOZKA/NEMAZAT.txt"
         private const val ITERACE = 600_000
         private const val DAVKA_KUSU = 25
         private const val DAVKA_BAJTU = 256L shl 20
         private const val ABECEDA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
-        fun jeZamcena(s: Sklad) = s.existuje(KLIC) || s.existuje(KLIC2)
+        /** Když úložiště neumí zápis potvrdit, čeká se déle, než ho systém běžně drží jen v paměti (Linux 30 s). */
+        var cekaniMs = 60_000L
+
+        private fun trvale(s: Sklad) { if (!s.potvrd()) Thread.sleep(cekaniMs) }
+
+        /** I samotná složka _ZAMEK znamená zámek: bez klíče se nesmí založit nový přes stará data. */
+        fun jeZamcena(s: Sklad) = s.existuje(KLIC) || s.existuje(KLIC2) || (s.existuje(DATA) && s.seznam(DATA).isNotEmpty())
 
         /** null = kód je v pořádku, jinak důvod, proč nestačí. Zašifrovaná data jde zkoušet hádat bez omezení. */
         fun chybaKodu(kod: String): String? = when {
@@ -171,21 +190,32 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
                 if (!s.cti(tmp).use { it.readBytes() }.contentEquals(b)) throw IOException("Klíč se nepodařilo uložit")
                 if (s.existuje(cil)) s.smaz(cil)
                 s.prejmenuj(tmp, cil)
+                // Druhá kopie se přepíše, až když je první jistě na disku.
+                trvale(s)
             }
         }
 
-        fun nactiKlic(s: Sklad): JSONObject {
-            for (c in listOf(KLIC, KLIC2)) {
-                runCatching { JSONObject(String(s.cti(c).use { it.readBytes() })) }.getOrNull()
-                    ?.takeIf { it.has("kod") && it.has("zaloha") }?.let { return it }
-            }
-            throw IOException("Soubor s klíčem (_ZAMEK/klic.json) chybí nebo je poškozený")
+        private fun platny(o: JSONObject) = o.has("id") && o.has("kod") && o.has("zaloha")
+
+        private fun klice(s: Sklad): List<JSONObject> = listOf(KLIC, KLIC2).filter { s.existuje(it) }.mapNotNull { c ->
+            val b = s.cti(c).use { it.readBytes() }
+            runCatching { JSONObject(String(b)) }.getOrNull()?.takeIf { platny(it) }
+        }
+
+        /** Klíč ze složky; když chybí nebo je poškozený, obnoví se z kopie v telefonu (je zabalená kódem). */
+        fun nactiKlic(s: Sklad, kopie: String? = null): JSONObject {
+            klice(s).firstOrNull()?.let { return it }
+            val o = kopie?.let { k -> runCatching { JSONObject(k) }.getOrNull()?.takeIf { platny(it) } }
+                ?: throw IOException("Soubor s klíčem (_ZAMEK/klic.json) chybí nebo je poškozený. Zkus telefon, na kterém složku otevíráš, nebo zálohu.")
+            ulozKlic(s, o)
+            return o
         }
 
         /** Připraví zámek v prázdném stavu. Vrací zámek a záchranný kód; soubory zašifruje až [zasifrujVolne]. */
         fun zaloz(s: Sklad, kod: String, stranka: ByteArray): Pair<Zamek, String> {
             chybaKodu(kod)?.let { throw IOException(it) }
             if (jeZamcena(s)) throw IOException("Složka už je zamčená")
+            if (!s.existuje(SLOZKA) && s.existuje(STRANKA)) throw IOException("Ve složce už je soubor $STRANKA, nejdřív ho přejmenuj")
             val master = Krypto.nahodne(32)
             val z = Zamek(s, UUID.randomUUID().toString(), SecretKeySpec(master, "AES"))
             z.projdiVolne() // odmítne vnořený zámek dřív, než se něco změní
@@ -193,17 +223,30 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
             s.mkdir(DATA)
             z.zapisIndex(emptyList())
             val zachranny = novyZachranny()
-            ulozKlic(s, JSONObject().put("verze", 1).put("id", z.id).put("kod", zabal(kod, master)).put("zaloha", zabal(zachranny, master)))
+            val o = JSONObject().put("verze", 1).put("id", z.id).put("kod", zabal(kod, master)).put("zaloha", zabal(zachranny, master))
+            overKlic(o, "kod", kod, master)
+            overKlic(o, "zaloha", zachranny, master)
+            s.pis(VAROVANI).use { it.write("Tady jsou zašifrované soubory a klíč. Když tuhle složku smažeš nebo změníš, o soubory přijdeš.\r\n".toByteArray()) }
+            ulozKlic(s, o)
             s.pis(STRANKA).use { it.write(stranka) }
             return z to zachranny
         }
 
+        /** Než se klíč uloží, ověří se, že ho daný kód opravdu otevře. */
+        private fun overKlic(o: JSONObject, pole: String, kod: String, master: ByteArray) {
+            if (rozbal(kod, JSONObject(o.toString()).getJSONObject(pole))?.contentEquals(master) != true) throw IOException("Kontrola klíče neprošla")
+        }
+
         /** Odemkne kódem nebo záchranným kódem. null = špatný kód. */
-        fun odemkni(s: Sklad, kod: String): Zamek? {
-            val o = nactiKlic(s)
-            val master = rozbal(kod, o.getJSONObject("kod"))
-                ?: upravZachranny(kod)?.let { rozbal(it, o.getJSONObject("zaloha")) } ?: return null
-            return otevri(s, o.getString("id"), master)
+        fun odemkni(s: Sklad, kod: String, kopie: String? = null): Zamek? {
+            nactiKlic(s, kopie)
+            // Po přerušené změně kódu se obě kopie klíče můžou lišit, proto se zkusí obě.
+            for (o in klice(s)) {
+                val master = rozbal(kod, o.getJSONObject("kod"))
+                    ?: upravZachranny(kod)?.let { rozbal(it, o.getJSONObject("zaloha")) } ?: continue
+                return otevri(s, o.getString("id"), master)
+            }
+            return null
         }
 
         /** Odemkne hlavním klíčem, který uvolnil otisk prstu. */
@@ -226,18 +269,20 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     @Synchronized
     fun zmenKod(novy: String) {
         chybaKodu(novy)?.let { throw IOException(it) }
-        ulozKlic(sklad, nactiKlic(sklad).put("kod", zabal(novy, klic.encoded)))
+        val o = nactiKlic(sklad).put("kod", zabal(novy, klic.encoded))
+        overKlic(o, "kod", novy, klic.encoded)
+        ulozKlic(sklad, o)
     }
 
     // ---------- seznam ----------
 
     private fun json(p: VZamku) =
-        JSONObject().put("id", p.id).put("cesta", p.cesta).put("velikost", p.velikost).put("zmeneno", p.zmeneno)
+        JSONObject().put("id", p.id).put("cesta", p.cesta).put("velikost", p.velikost).put("zmeneno", p.zmeneno).put("orig", p.orig)
 
     private fun zJson(o: JSONObject): VZamku {
         val c = o.getString("cesta")
         if (c.isEmpty() || c.split('/').any { it.isEmpty() || it == "." || it == ".." }) throw IOException("Neplatné jméno v zámku")
-        return VZamku(o.getString("id"), c, o.getLong("velikost"), o.getLong("zmeneno"))
+        return VZamku(o.getString("id"), c, o.getLong("velikost"), o.getLong("zmeneno"), if (o.has("orig")) o.getString("orig") else c)
     }
 
     private fun rozlustiIndex(b: ByteArray): List<VZamku> {
@@ -249,8 +294,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     fun nactiIndex() {
         polozky = if (sklad.existuje(INDEX)) {
             // Výpadek spojení (chyba čtení) vyletí ven; obnova jen když je poškozený samotný obsah.
-            val b = sklad.cti(INDEX).use { it.readBytes() }
-            runCatching { rozlustiIndex(b) }.getOrElse { obnovIndex() }
+            // Přečte se až dvakrát, ať obnovu nespustí jen useknutý přenos.
+            fun zkus() = sklad.cti(INDEX).use { it.readBytes() }.let { b -> runCatching { rozlustiIndex(b) }.getOrNull() }
+            zkus() ?: zkus() ?: obnovIndex()
         } else obnovIndex()
     }
 
@@ -258,6 +304,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     private fun obnovIndex(): List<VZamku> {
         val slozky = runCatching { rozlustiIndex(sklad.cti(INDEX_ZAL).use { it.readBytes() }).filter { it.slozka } }.getOrDefault(emptyList())
         val nove = ArrayList<VZamku>()
+        sklad.mkdir(DATA)
         for (p in sklad.seznam(DATA)) {
             // Stačí první blok (1 MB); bajt navíc říká, že za ním ještě něco je.
             val zacatek = sklad.cti("$DATA/${p.jmeno}").use { v ->
@@ -339,11 +386,11 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     }
 
     /** Zašifruje jeden soubor a hned ho z úložiště přečte zpátky a porovná. Teprve pak smí zmizet originál. */
-    private fun zasifruj(cesta: String, delka: Long, zmeneno: Long, otevri: () -> InputStream, pricti: (Long) -> Unit): VZamku {
+    private fun zasifruj(cesta: String, orig: String, delka: Long, zmeneno: Long, otevri: () -> InputStream, pricti: (Long) -> Unit): VZamku {
         val id = UUID.randomUUID().toString()
         val cil = "$DATA/$id"
         try {
-            val hlava = json(VZamku(id, cesta, delka, zmeneno)).toString().toByteArray()
+            val hlava = json(VZamku(id, cesta, delka, zmeneno, orig)).toString().toByteArray()
             val predpona = ByteBuffer.allocate(4 + hlava.size).putInt(hlava.size).put(hlava).array()
             val d = MessageDigest.getInstance("SHA-256")
             var n = 0L
@@ -360,7 +407,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
             }
             sklad.cti(cil).use { Krypto.desifrovat(it, MetaVystup(id, kontrola), klic) }
             if (!h.d.digest().contentEquals(d.digest())) throw IOException("Kontrola souboru $cesta neprošla")
-            return VZamku(id, cesta, n, zmeneno)
+            return VZamku(id, cesta, n, zmeneno, orig)
         } catch (e: Exception) {
             runCatching { sklad.smaz(cil) }
             throw e
@@ -391,43 +438,180 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         return Volne(f, d, prazdne)
     }
 
-    /** Soubory, které ve složce leží nezašifrované (třeba je tam někdo nakopíroval z počítače). */
-    @Synchronized
-    fun volne(): List<VolnySoubor> = projdiVolne().soubory
+    /** Soubory, u kterých kontrola ukázala, že se od zašifrované kopie liší (změnily se až po zašifrování). */
+    private val ruzne = HashSet<String>()
+
+    /** Nezašifrovaný soubor, který vypadá jako originál něčeho v zámku. Jistotu dá až porovnání obsahu. */
+    private fun kopieV(l: List<VZamku>): (VolnySoubor) -> VZamku? {
+        val podle = HashMap<String, VZamku>()
+        for (p in l) if (!p.slozka) { podle.putIfAbsent(p.cesta, p) }
+        for (p in l) if (!p.slozka && p.orig.isNotEmpty()) podle[p.orig] = p
+        return { s ->
+            podle[s.cesta]?.takeIf { it.velikost == s.velikost && it.zmeneno / 1000 == s.zmeneno / 1000 && s.cesta !in ruzne }
+        }
+    }
+
+    private fun idSirotku(): List<PolSkladu> {
+        val zname = polozky.mapTo(HashSet()) { it.id }
+        return sklad.seznam(DATA).filter { it.jmeno !in zname }
+    }
 
     @Synchronized
-    fun zasifrujVolne(krok: Krok) {
+    fun stav(): StavZamku {
+        val v = projdiVolne().soubory
+        val kopie = kopieV(polozky)
+        val o = v.count { kopie(it) != null }
+        return StavZamku(v.size - o, o, idSirotku().size)
+    }
+
+    /** Provede práci soubor po souboru. Vadný soubor přeskočí, při ztrátě spojení nebo třech chybách za sebou skončí. */
+    private inner class PoJednom(private val krok: Krok) {
+        private var preruseno: Throwable? = null
+        private var vRade = 0
+        val chyby = ArrayList<String>()
+        var hotovo = 0
+        fun krok(h: Long, c: Long) = try { krok.invoke(h, c) } catch (e: Throwable) { preruseno = e; throw e }
+        fun proved(jmeno: String, prace: () -> Unit) {
+            try {
+                prace()
+                hotovo++
+                vRade = 0
+            } catch (e: Exception) {
+                if (preruseno != null || ++vRade >= 3 || runCatching { sklad.existuje(DATA) }.getOrDefault(false) != true) throw e
+                chyby += "$jmeno: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        fun vysledek() = Vysledek(hotovo, chyby)
+    }
+
+    /** Zašifruje, co ve složce leží nezašifrované. Originály NEMAŽE, to dělá až [smazOriginaly]. */
+    @Synchronized
+    fun zasifrujVolne(krok: Krok): Vysledek {
+        nactiIndex()
         val v = projdiVolne()
-        val celkem = (v.soubory.sumOf { it.velikost } * 2).coerceAtLeast(1)
+        val kopie = kopieV(polozky)
+        val kZasifrovani = v.soubory.filter { kopie(it) == null }
+        val celkem = (kZasifrovani.sumOf { it.velikost } * 2).coerceAtLeast(1)
         var hotovo = 0L
-        val davka = ArrayList<Pair<VolnySoubor, VZamku>>()
+        val davka = ArrayList<VZamku>()
         fun uloz() {
             if (davka.isEmpty()) return
-            zmenIndex { l -> pridejBezKolize(l, davka.map { it.second }) }
-            davka.forEach { sklad.smaz(it.first.cesta) }
+            zmenIndex { l -> pridejBezKolize(l, davka) }
             davka.clear()
         }
         // Volné jméno se vybírá předem, aby v hlavičce souboru bylo totéž co v seznamu.
-        nactiIndex()
         val jmena = polozky.mapTo(HashSet()) { it.cesta }
+        val pj = PoJednom(krok)
         try {
-            for (s in v.soubory) {
-                krok(hotovo, celkem)
+            for (s in kZasifrovani) {
+                pj.krok(hotovo, celkem)
                 val cesta = volnaCesta(s.cesta) { it in jmena }
-                jmena += cesta
-                davka += s to zasifruj(cesta, s.velikost, s.zmeneno, { sklad.cti(s.cesta) }) { hotovo += it; krok(hotovo, celkem) }
-                if (davka.size >= DAVKA_KUSU || davka.sumOf { it.first.velikost } >= DAVKA_BAJTU) uloz()
+                val pred = hotovo
+                pj.proved(s.cesta) {
+                    davka += zasifruj(cesta, s.cesta, s.velikost, s.zmeneno, { sklad.cti(s.cesta) }) { hotovo += it; pj.krok(hotovo, celkem) }
+                    jmena += cesta
+                    ruzne -= s.cesta
+                }
+                hotovo = pred + 2 * s.velikost
+                if (davka.size >= DAVKA_KUSU || davka.sumOf { it.velikost } >= DAVKA_BAJTU) uloz()
             }
         } finally {
             // Po přerušení uložit aspoň to, co už je ověřené; při dalším spuštění se pokračuje zbytkem.
             uloz()
         }
-        if (v.prazdne.isNotEmpty()) zmenIndex { l ->
-            l + v.prazdne.filter { p -> l.none { it.cesta == p || it.cesta.startsWith("$p/") } }.map { VZamku("", it, 0, 0) }
+        val prazdne = v.prazdne.filter { p -> polozky.none { it.cesta == p || it.cesta.startsWith("$p/") } }
+        if (prazdne.isNotEmpty()) zmenIndex { l -> l + prazdne.map { VZamku("", it, 0, 0) } }
+        return pj.vysledek()
+    }
+
+    private fun otiskSouboru(cesta: String, pricti: (Long) -> Unit): Pair<Long, ByteArray> {
+        val h = Hash()
+        val n = sklad.cti(cesta).use { v -> Pocitadlo(v, pricti).also { it.copyTo(h, 1 shl 16) }.n }
+        return n to h.d.digest()
+    }
+
+    /**
+     * Smaže originály, ale až když: úložiště potvrdilo zápis na disk, soubor je v čerstvě načteném seznamu
+     * a originál i zašifrovaná kopie se znovu přečetly celé a jsou shodné.
+     */
+    @Synchronized
+    fun smazOriginaly(krok: Krok): Vysledek {
+        trvale(sklad)
+        if (klice(sklad).isEmpty()) throw IOException("Ve složce chybí klíč, originály nechávám")
+        nactiIndex()
+        val v = projdiVolne()
+        val kopie = kopieV(polozky)
+        val dvojice = v.soubory.mapNotNull { s -> kopie(s)?.let { s to it } }
+        val celkem = (dvojice.sumOf { it.first.velikost } * 2).coerceAtLeast(1)
+        var hotovo = 0L
+        val pj = PoJednom(krok)
+        for ((s, p) in dvojice) {
+            pj.krok(hotovo, celkem)
+            val pred = hotovo
+            pj.proved(s.cesta) {
+                val (n, h) = otiskSouboru(s.cesta) { hotovo += it; pj.krok(hotovo, celkem) }
+                val h2 = Hash()
+                desifrujDo(p, h2) { hotovo += it; pj.krok(hotovo, celkem) }
+                if (n != p.velikost || !h.contentEquals(h2.d.digest())) {
+                    ruzne += s.cesta
+                    throw IOException("od zašifrování se změnil, nechávám ho")
+                }
+                sklad.smaz(s.cesta)
+            }
+            hotovo = pred + 2 * s.velikost
         }
+        val znamePrazdne = polozky.filter { it.slozka }.mapTo(HashSet()) { it.cesta }
         v.slozky.sortedByDescending { it.length }.forEach { c ->
-            if (sklad.seznam(c).isEmpty()) sklad.smazSlozku(c)
+            if ((c in znamePrazdne || polozky.any { it.cesta.startsWith("$c/") }) && sklad.seznam(c).isEmpty()) sklad.smazSlozku(c)
         }
+        return pj.vysledek()
+    }
+
+    /**
+     * Zašifrované soubory, které nejsou v seznamu (souběh dvou telefonů, přerušení), celé zkontroluje a vrátí do seznamu.
+     * Nečitelné zbytky odloží stranou, nemaže je.
+     */
+    @Synchronized
+    fun pripojSirotky(krok: Krok): Vysledek {
+        nactiIndex()
+        val sir = idSirotku()
+        val celkem = sir.sumOf { it.velikost }.coerceAtLeast(1)
+        var hotovo = 0L
+        val pj = PoJednom(krok)
+        val nove = ArrayList<VZamku>()
+        for (s in sir) pj.proved(s.jmeno) {
+            val h = Hash()
+            val m = MetaVystup(s.jmeno, h)
+            val cesta = "$DATA/${s.jmeno}"
+            var chybaCteni = false
+            val chyba = sklad.cti(cesta).use { v ->
+                val hlidac = object : FilterInputStream(v) {
+                    override fun read() = try { super.read() } catch (e: IOException) { chybaCteni = true; throw e }
+                    override fun read(b: ByteArray, off: Int, len: Int) =
+                        try { super.read(b, off, len) } catch (e: IOException) { chybaCteni = true; throw e }
+                }
+                val p = Pocitadlo(hlidac) { hotovo += it; pj.krok(hotovo, celkem) }
+                runCatching { Krypto.desifrovat(p, m, klic) }.exceptionOrNull()?.also {
+                    pj.krok(hotovo, celkem)
+                    if (chybaCteni || (it is java.io.EOFException && p.n < s.velikost)) throw it
+                }
+            }
+            val meta = m.meta
+            if (chyba != null || meta == null) {
+                sklad.mkdir(POSKOZENE)
+                sklad.prejmenuj(cesta, "$POSKOZENE/${s.jmeno}")
+                throw IOException("nedokončený nebo poškozený zbytek, odložen do $POSKOZENE")
+            }
+            val p = zJson(meta).copy(velikost = m.delka)
+            val otisk = h.d.digest()
+            val stejny = (polozky + nove).filter { it.orig == p.orig && it.cesta.substringBeforeLast('/', "") == p.cesta.substringBeforeLast('/', "") && it.velikost == p.velikost }.any {
+                val x = Hash()
+                runCatching { desifrujDo(it, x) }.isSuccess && x.d.digest().contentEquals(otisk)
+            }
+            if (stejny) sklad.smaz(cesta) else nove += p
+        }
+        if (nove.isNotEmpty()) zmenIndex { l -> pridejBezKolize(l, nove.filter { n -> l.none { it.id == n.id } }) }
+        return pj.vysledek()
     }
 
     private fun pridejBezKolize(l: List<VZamku>, nove: List<VZamku>): List<VZamku> {
@@ -445,7 +629,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     @Synchronized
     fun pridej(cesta: String, delka: Long, otevri: () -> InputStream, pricti: (Long) -> Unit) {
         nactiIndex()
-        val p = zasifruj(volnaCesta(cesta) { c -> polozky.any { it.cesta == c } }, delka, System.currentTimeMillis(), otevri, pricti)
+        val p = zasifruj(volnaCesta(cesta) { c -> polozky.any { it.cesta == c } }, "", delka, System.currentTimeMillis(), otevri, pricti)
         zmenIndex { pridejBezKolize(it, listOf(p)) }
     }
 
@@ -462,30 +646,34 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
 
     @Synchronized
     fun smaz(vyber: Collection<VZamku>) {
-        val pryc = vyber.toSet()
-        zmenIndex { l -> l.filter { it !in pryc } }
+        val pryc = vyber.mapTo(HashSet()) { it.id to it.cesta }
+        zmenIndex { l -> l.filter { (it.id to it.cesta) !in pryc } }
         vyber.filter { !it.slozka }.forEach { runCatching { sklad.smaz("$DATA/${it.id}") } }
     }
 
-    /** Všechno dešifruje zpátky na původní místa a zámek odstraní. */
+    /**
+     * Všechno dešifruje zpátky na původní místa. Zašifrovaná data odstraní až úplně nakonec a jen tehdy,
+     * když jsou všechny soubory obnovené, znovu přečtené a zapsané na disku. Jinak zámek zůstane.
+     */
     @Synchronized
-    fun zrus(krok: Krok) {
+    fun zrus(krok: Krok): Vysledek {
         nactiIndex()
-        val celkem = polozky.sumOf { it.velikost }.coerceAtLeast(1)
+        if (idSirotku().isNotEmpty()) pripojSirotky(krok)
+        val celkem = (polozky.sumOf { it.velikost } * 2).coerceAtLeast(1)
         var hotovo = 0L
-        val davka = ArrayList<VZamku>()
+        val pj = PoJednom(krok)
         fun mkdirs(c: String) {
             if (c.isEmpty() || sklad.existuje(c)) return
             mkdirs(c.substringBeforeLast('/', ""))
             sklad.mkdir(c)
         }
-        fun uloz() { if (davka.isNotEmpty()) { smaz(davka.toList()); davka.clear() } }
-        try {
-            for (p in polozky) {
-                krok(hotovo, celkem)
-                if (p.slozka) { mkdirs(p.cesta); davka += p; continue }
+        val pouzite = HashSet<String>()
+        for (p in polozky) {
+            pj.krok(hotovo, celkem)
+            val pred = hotovo
+            pj.proved(p.cesta) {
+                if (p.slozka) { mkdirs(p.cesta); return@proved }
                 mkdirs(p.cesta.substringBeforeLast('/', ""))
-                val cil = volnaCesta(p.cesta) { sklad.existuje(it) }
                 val tmp = "$SLOZKA/obnova.tmp"
                 val h = Hash()
                 sklad.pis(tmp).use { o ->
@@ -493,26 +681,39 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
                         override fun write(b: Int) { o.write(b); h.write(b) }
                         override fun write(b: ByteArray, off: Int, len: Int) { o.write(b, off, len); h.write(b, off, len) }
                         override fun flush() = o.flush()
-                    }) { hotovo += it; krok(hotovo, celkem) }
+                    }) { hotovo += it; pj.krok(hotovo, celkem) }
                 }
-                val h2 = Hash()
-                sklad.cti(tmp).use { it.copyTo(h2, 1 shl 16) }
-                if (!h.d.digest().contentEquals(h2.d.digest())) throw IOException("Kontrola souboru ${p.jmeno} neprošla")
-                sklad.prejmenuj(tmp, cil)
-                if (p.zmeneno > 0) runCatching { sklad.nastavCas(cil, p.zmeneno) }
-                davka += p
-                if (davka.size >= DAVKA_KUSU || davka.sumOf { it.velikost } >= DAVKA_BAJTU) uloz()
+                val otisk = h.d.digest()
+                val (n, zpet) = otiskSouboru(tmp) { hotovo += it; pj.krok(hotovo, celkem) }
+                if (n != p.velikost || !zpet.contentEquals(otisk)) throw IOException("kontrola obnoveného souboru neprošla")
+                // Stejný soubor už na místě je (originál nebo přerušené rušení)? Pak se nedělá druhá kopie. Jiný se nepřepíše.
+                var uzTam = false
+                val cil = volnaCesta(p.cesta) { c ->
+                    if (c in pouzite) true
+                    else if (!sklad.existuje(c)) false
+                    else if (otiskSouboru(c) {}.second.contentEquals(otisk)) { uzTam = true; false }
+                    else true
+                }
+                if (uzTam) sklad.smaz(tmp)
+                else {
+                    sklad.prejmenuj(tmp, cil)
+                    if (p.zmeneno > 0) runCatching { sklad.nastavCas(cil, p.zmeneno) }
+                }
+                pouzite += cil
             }
-        } finally {
-            uloz()
+            hotovo = pred + 2 * p.velikost
         }
-        if (polozky.isNotEmpty()) throw IOException("Něco v zámku zbylo, zámek proto zůstává")
-        // Zbytky v data/ nejsou v seznamu (přerušené operace); klíč mažeme až úplně nakonec.
-        sklad.seznam(DATA).forEach { sklad.smaz("$DATA/${it.jmeno}") }
-        sklad.smazSlozku(DATA)
+        if (pj.chyby.isNotEmpty()) return pj.vysledek()
+        trvale(sklad)
+        // Seznam pryč jako první: po přerušení se poskládá z toho, co ještě zbylo. Klíč až poslední.
+        for (c in listOf(STRANKA, "$INDEX.tmp", INDEX_ZAL, INDEX)) if (sklad.existuje(c)) sklad.smaz(c)
+        for (d in listOf(DATA, POSKOZENE)) if (sklad.existuje(d)) {
+            sklad.seznam(d).forEach { sklad.smaz("$d/${it.jmeno}") }
+            sklad.smazSlozku(d)
+        }
         val zbytek = sklad.seznam(SLOZKA).map { "$SLOZKA/${it.jmeno}" }
         (zbytek.filter { it != KLIC } + zbytek.filter { it == KLIC }).forEach { sklad.smaz(it) }
         sklad.smazSlozku(SLOZKA)
-        if (sklad.existuje(STRANKA)) sklad.smaz(STRANKA)
+        return pj.vysledek()
     }
 }
