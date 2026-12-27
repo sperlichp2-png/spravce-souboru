@@ -57,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,11 +70,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import cz.sperlich.soubory.Druh
 import cz.sperlich.soubory.Kos
+import cz.sperlich.soubory.Misto
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
 import cz.sperlich.soubory.Obr
@@ -232,6 +235,12 @@ fun Potvrzeni(titulek: String, text: String, tlacitko: String, ok: () -> Unit, z
 @Composable
 fun PrubehDialog() {
     if (!Prubeh.aktivni) return
+    // Při zhasnutém displeji by systém dlouhou operaci mohl přerušit.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
     AlertDialog(
         onDismissRequest = {},
         title = { Text(Prubeh.text) },
@@ -322,6 +331,15 @@ fun LokalniAkce(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: (() -> Uni
                 text = { Text("Přejmenovat") }, onClick = { menu = false; prejmenovat() }
             )
             DropdownMenuItem(text = { Text("Sdílet") }, onClick = { menu = false; sdilet(ctx, vybrane) })
+            if (vybrane.size == 1 && vybrane[0].isDirectory) DropdownMenuItem(
+                text = { Text("Zamknout složku") },
+                onClick = {
+                    menu = false
+                    val m = Misto.Lok(vybrane[0])
+                    hotovo()
+                    Nav.jdi(Obr.Zamek(m))
+                }
+            )
             DropdownMenuItem(text = { Text("Přesunout do trezoru") }, onClick = {
                 menu = false
                 Trezor.cekajici = vybrane.toList()

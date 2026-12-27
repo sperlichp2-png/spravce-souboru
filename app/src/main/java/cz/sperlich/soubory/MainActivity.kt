@@ -57,6 +57,7 @@ import cz.sperlich.soubory.ui.SeznamObr
 import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
+import cz.sperlich.soubory.ui.ZamekObr
 import java.io.File
 
 /** Obrazovky aplikace. Stav, který má přežít návrat zpět, si drží přímo instance. */
@@ -92,6 +93,12 @@ sealed class Obr {
         val stav = LazyListState()
     }
 
+    class Zamek(val misto: Misto) : Obr() {
+        var dir by mutableStateOf("")
+        val vybrane = mutableStateListOf<String>()
+        val stav = LazyListState()
+    }
+
     class Prohlizec(val soubory: List<File>, val start: Int) : Obr()
     class TrezorFoto(val polozky: List<VTrezoru>, val start: Int) : Obr()
 }
@@ -124,7 +131,7 @@ class MainActivity : ComponentActivity() {
         pristup = Environment.isExternalStorageManager()
         // Vracíme se z jiné aplikace, kde byl otevřený soubor z trezoru.
         if (zastaveno > 0) {
-            if (SystemClock.elapsedRealtime() - zastaveno > 60_000) Trezor.zamknout()
+            if (SystemClock.elapsedRealtime() - zastaveno > 60_000) { Trezor.zamknout(); Zamky.zamknout() }
             zastaveno = 0
             Trezor.vycistitDocasne(this)
         }
@@ -138,6 +145,8 @@ class MainActivity : ComponentActivity() {
             zastaveno = SystemClock.elapsedRealtime()
         } else {
             Trezor.zamknout()
+            Zamky.zamknout()
+            Zamky.uklidit(this)
         }
     }
 }
@@ -169,6 +178,7 @@ private fun Hlavni() {
             is Obr.Trezor -> TrezorObr()
             is Obr.NasSeznam -> NasSeznamObr()
             is Obr.Nas -> NasObr(o)
+            is Obr.Zamek -> ZamekObr(o)
             is Obr.Prohlizec -> ProhlizecObr(o)
             is Obr.TrezorFoto -> TrezorFotoObr(o)
         }

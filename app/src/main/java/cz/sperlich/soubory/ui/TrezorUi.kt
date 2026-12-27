@@ -88,11 +88,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.crypto.Cipher
 
-private fun otisk(ctx: Context, titulek: String, sifra: Cipher, ok: (Cipher) -> Unit) {
+internal fun otisk(ctx: Context, titulek: String, sifra: Cipher, ok: (Cipher) -> Unit) {
     val prompt = BiometricPrompt.Builder(ctx)
         .setTitle(titulek)
         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        .setNegativeButton("Použít PIN", ctx.mainExecutor) { _, _ -> }
+        .setNegativeButton("Zadat kód", ctx.mainExecutor) { _, _ -> }
         .build()
     prompt.authenticate(
         BiometricPrompt.CryptoObject(sifra), CancellationSignal(), ctx.mainExecutor,

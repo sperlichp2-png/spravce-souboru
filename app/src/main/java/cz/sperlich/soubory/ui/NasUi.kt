@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import cz.sperlich.soubory.Druh
+import cz.sperlich.soubory.Misto
 import cz.sperlich.soubory.Nas
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
@@ -65,6 +67,7 @@ import cz.sperlich.soubory.Schranka
 import cz.sperlich.soubory.Soubory
 import cz.sperlich.soubory.Uloziste
 import cz.sperlich.soubory.VzdSoubor
+import cz.sperlich.soubory.Zamek
 import cz.sperlich.soubory.chybaText
 import cz.sperlich.soubory.datumText
 import cz.sperlich.soubory.druhJmena
@@ -208,6 +211,13 @@ fun NasObr(o: Obr.Nas) {
             runCatching { Nas.seznam(ctx, o.p, d) }.fold({ NasVysledek(it, null) }, { NasVysledek(null, chybaText(it)) })
         }
     }
+    // Zamčenou složku poznáme až po otevření; místo jejího obsahu se ukáže odemykání.
+    LaunchedEffect(vysledek) {
+        val d = o.dir ?: return@LaunchedEffect
+        if (vysledek?.seznam?.any { it.slozka && it.cesta == Nas.spoj(d, Zamek.SLOZKA) } != true) return@LaunchedEffect
+        if (d == o.domov) Nav.zpet() else o.dir = Nas.rodic(d)
+        Nav.jdi(Obr.Zamek(Misto.Vzd(o.p, d)))
+    }
     var dialog by remember { mutableStateOf<String?>(null) }
     val vybrane = o.vybrane
     fun prepni(v: VzdSoubor) { if (v in vybrane) vybrane.remove(v) else vybrane.add(v) }
@@ -247,6 +257,11 @@ fun NasObr(o: Obr.Nas) {
                     zprava(ctx, "Vyjmuto – otevři cílovou složku a dej Vložit sem")
                     hotovo()
                 }) { Icon(Icons.Filled.ContentCut, "Vyjmout") }
+                if (vybrane.size == 1 && vybrane[0].slozka) IconButton(onClick = {
+                    val m = Misto.Vzd(o.p, vybrane[0].cesta)
+                    vybrane.clear()
+                    Nav.jdi(Obr.Zamek(m))
+                }) { Icon(Icons.Filled.Lock, "Zamknout složku") }
                 IconButton(onClick = { dialog = "smazat" }) { Icon(Icons.Filled.Delete, "Smazat") }
                 if (vybrane.size == 1) IconButton(onClick = { dialog = "prejmenovat" }) { Icon(Icons.Filled.Edit, "Přejmenovat") }
             }

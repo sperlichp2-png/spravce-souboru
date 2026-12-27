@@ -143,6 +143,12 @@ object Nas {
     private fun kanal(ctx: Context, p: Pripojeni): ChannelSftp {
         kanaly[p.id]?.let { if (it.isConnected && it.session.isConnected) return it }
         odpojit(p.id)
+        return noveSpojeni(ctx, p).also { kanaly[p.id] = it }
+    }
+
+    /** Samostatné spojení, o které se stará volající. */
+    @Synchronized
+    fun noveSpojeni(ctx: Context, p: Pripojeni): ChannelSftp {
         val kh = knownHosts(ctx)
         if (!kh.exists()) kh.createNewFile()
         val j = JSch()
@@ -156,7 +162,6 @@ object Nas {
         s.connect(15000)
         val ch = s.openChannel("sftp") as ChannelSftp
         ch.connect(15000)
-        kanaly[p.id] = ch
         return ch
     }
 

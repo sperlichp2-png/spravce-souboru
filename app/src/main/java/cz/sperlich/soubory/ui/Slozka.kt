@@ -22,11 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cz.sperlich.soubory.Druh
+import cz.sperlich.soubory.Misto
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
 import cz.sperlich.soubory.Obr
 import cz.sperlich.soubory.Razeni
 import cz.sperlich.soubory.Soubory
+import cz.sperlich.soubory.Zamek
 import cz.sperlich.soubory.datumText
 import cz.sperlich.soubory.druhSouboru
 import cz.sperlich.soubory.jeMedium
@@ -39,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private data class Radek(val f: File, val slozka: Boolean, val velikost: Long, val zmeneno: Long, val pocet: Int, val druh: Druh)
+private data class Radek(val f: File, val slozka: Boolean, val velikost: Long, val zmeneno: Long, val pocet: Int, val druh: Druh, val zamek: Boolean)
 
 private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek> {
     val r = (dir.listFiles() ?: emptyArray())
@@ -49,7 +51,7 @@ private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek>
             Radek(
                 it, d, if (d) 0 else it.length(), it.lastModified(),
                 if (d) it.list()?.count { n -> skryte || !n.startsWith(".") } ?: 0 else 0,
-                druhSouboru(it)
+                druhSouboru(it), d && File(it, Zamek.SLOZKA).isDirectory
             )
         }
     val cmp = when (razeni) {
@@ -109,12 +111,14 @@ fun SlozkaObr(o: Obr.Slozka) {
                 items(r, key = { it.f.absolutePath }) { radek ->
                     RadekSouboru(
                         nazev = radek.f.name,
-                        popis = if (radek.slozka) "${radek.pocet} položek • ${datumText(radek.zmeneno)}"
+                        popis = if (radek.zamek) "Zamčená složka • ${datumText(radek.zmeneno)}"
+                        else if (radek.slozka) "${radek.pocet} položek • ${datumText(radek.zmeneno)}"
                         else "${velikost(radek.velikost)} • ${datumText(radek.zmeneno)}",
                         vybrano = radek.f in vybrane,
                         klik = {
                             when {
                                 vybrane.isNotEmpty() -> prepni(radek.f)
+                                radek.zamek -> Nav.jdi(Obr.Zamek(Misto.Lok(radek.f)))
                                 radek.slozka -> o.dir = radek.f
                                 jeMedium(radek.f.name) -> {
                                     val media = r.filter { !it.slozka && jeMedium(it.f.name) }.map { it.f }
@@ -124,7 +128,7 @@ fun SlozkaObr(o: Obr.Slozka) {
                             }
                         },
                         dlouze = { prepni(radek.f) }
-                    ) { NahledSouboru(radek.f, radek.druh) }
+                    ) { if (radek.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(radek.f, radek.druh) }
                 }
             }
         }
