@@ -33,6 +33,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -112,6 +113,8 @@ object Nav {
 class MainActivity : ComponentActivity() {
     private var pristup by mutableStateOf(false)
     private var zastaveno = 0L
+    private val casovac = android.os.Handler(android.os.Looper.getMainLooper())
+    private val zamkniPoCase = Runnable { Trezor.zamknout(); Zamky.zamknout() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        casovac.removeCallbacks(zamkniPoCase)
         pristup = Environment.isExternalStorageManager()
         // Vracíme se z jiné aplikace, kde byl otevřený soubor z trezoru.
         if (zastaveno > 0) {
@@ -143,6 +147,8 @@ class MainActivity : ComponentActivity() {
         if (Trezor.nezamykat) {
             Trezor.nezamykat = false
             zastaveno = SystemClock.elapsedRealtime()
+            // Klíč nezůstane v paměti, ani když se do aplikace už nikdo nevrátí.
+            casovac.postDelayed(zamkniPoCase, 60_000)
         } else {
             Trezor.zamknout()
             Zamky.zamknout()
@@ -166,6 +172,13 @@ fun Tema(obsah: @Composable () -> Unit) {
 @Composable
 private fun Hlavni() {
     val o = Nav.zasobnik.last()
+    // Odemčený obsah a kódy se nemají objevit na snímku obrazovky ani v přehledu aplikací.
+    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor
+    val okno = (LocalContext.current as? android.app.Activity)?.window
+    LaunchedEffect(tajne) {
+        val f = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        if (tajne) okno?.addFlags(f) else okno?.clearFlags(f)
+    }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
     key(o) {
         when (o) {

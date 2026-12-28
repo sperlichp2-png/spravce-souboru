@@ -108,13 +108,14 @@ object PripojeniUloziste {
 object Nas {
     private val kanaly = HashMap<String, ChannelSftp>()
 
-    private class Info(val heslo: String) : UserInfo, UIKeyboardInteractive {
+    private class Info(val heslo: String, val znamy: Boolean) : UserInfo, UIKeyboardInteractive {
         override fun getPassphrase(): String? = null
         override fun getPassword(): String = heslo
         override fun promptPassword(message: String?): Boolean = true
         override fun promptPassphrase(message: String?): Boolean = false
         // Nový server přijmeme a zapamatujeme si jeho klíč; změněný klíč odmítneme.
-        override fun promptYesNo(message: String?): Boolean = message?.contains("CHANGED") != true
+        // Známý server, který najednou přijde s jiným typem klíče, hlásí knihovna jako nový – odmítnout.
+        override fun promptYesNo(message: String?): Boolean = !znamy && message?.contains("CHANGED") != true
         override fun showMessage(message: String?) {}
         override fun promptKeyboardInteractive(
             destination: String?, name: String?, instruction: String?,
@@ -155,7 +156,9 @@ object Nas {
         j.setKnownHosts(kh.absolutePath)
         val s = j.getSession(p.uzivatel, p.host, p.port)
         s.setPassword(p.heslo)
-        s.userInfo = Info(p.heslo)
+        val adresa = if (p.port == 22) p.host else "[${p.host}]:${p.port}"
+        val znamy = j.hostKeyRepository.getHostKey(adresa, null)?.isNotEmpty() == true
+        s.userInfo = Info(p.heslo, znamy)
         s.setConfig("StrictHostKeyChecking", "ask")
         s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
         s.setServerAliveInterval(20000)

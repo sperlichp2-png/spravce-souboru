@@ -91,9 +91,15 @@ object Zamky {
 
     fun kopieKlice(ctx: Context, m: Misto): String? = prefs(ctx).getString(klicKopie(m), null)
 
-    fun ulozKopiiKlice(ctx: Context, m: Misto, s: Sklad) {
-        runCatching { Zamek.nactiKlic(s).toString() }.onSuccess { prefs(ctx).edit().putString(klicKopie(m), it).apply() }
+    /** Ukládá se jen klíč ověřený podpisem, aby poškozený nebo podstrčený nepřepsal dobrou kopii. */
+    fun ulozKopiiKlice(ctx: Context, m: Misto, z: Zamek) {
+        runCatching { z.platnyKlic() }.getOrNull()?.let { prefs(ctx).edit().putString(klicKopie(m), it).apply() }
     }
+
+    private val NEPOVOLENE = Regex("""[<>:"\\|?*\p{Cntrl}]""")
+
+    /** Jméno použitelné na úložišti telefonu (z NAS může přijít i s ? nebo :). */
+    fun bezpecneJmeno(cesta: String) = cesta.replace(NEPOVOLENE, "_")
 
     fun smazKopiiKlice(ctx: Context, m: Misto) { prefs(ctx).edit().remove(klicKopie(m)).apply() }
 

@@ -20,6 +20,7 @@ import java.util.Base64
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -46,6 +47,8 @@ interface Sklad {
     fun cti(cesta: String): InputStream
     fun pis(cesta: String): OutputStream
     fun mkdir(cesta: String)
+    /** Vytvoří složku jedním nedělitelným krokem. false = nejde to, třeba už existuje. */
+    fun mkdirNova(cesta: String): Boolean
     fun prejmenuj(z: String, na: String)
     fun smaz(cesta: String)
     fun smazSlozku(cesta: String)
@@ -77,6 +80,8 @@ class LokalniSklad(private val koren: File) : Sklad {
         if (!f(cesta).isDirectory && !f(cesta).mkdirs()) throw IOException("Nelze vytvořit složku $cesta")
     }
 
+    override fun mkdirNova(cesta: String) = f(cesta).mkdir()
+
     override fun prejmenuj(z: String, na: String) {
         if (!f(z).renameTo(f(na))) throw IOException("Nelze přejmenovat $z")
     }
@@ -98,7 +103,7 @@ data class VZamku(val id: String, val cesta: String, val velikost: Long, val zme
 class VolnySoubor(val cesta: String, val velikost: Long, val zmeneno: Long)
 
 /** Co ve složce zbývá: nezašifrované soubory, originály už zašifrovaných a zašifrované soubory mimo seznam. */
-class StavZamku(val nezasifrovane: Int, val originaly: Int, val sirotci: Int)
+class StavZamku(val nezasifrovane: Int, val originaly: Int, val sirotci: Int, val cizi: Boolean)
 
 /** Jeden vadný soubor nezastaví ostatní; co se nepovedlo, je v [chyby]. */
 class Vysledek(val hotovo: Int, val chyby: List<String>)
@@ -123,6 +128,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         private const val INDEX_ZAL = "$SLOZKA/index.zal"
         private const val POSKOZENE = "$SLOZKA/poskozene"
         private const val VAROVANI = "$SLOZKA/NEMAZAT.txt"
+        private const val PRACE = "$SLOZKA/prace"
+        private const val PRACE_KDO = "$PRACE/kdo.txt"
+        private val ITERACE_MEZE = 100_000..5_000_000
         private const val ITERACE = 600_000
         private const val DAVKA_KUSU = 25
         private const val DAVKA_BAJTU = 256L shl 20
@@ -138,10 +146,30 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
 
         /** null = kód je v pořádku, jinak důvod, proč nestačí. Zašifrovaná data jde zkoušet hádat bez omezení. */
         fun chybaKodu(kod: String): String? = when {
-            kod.length < 8 -> "Aspoň 8 znaků"
-            kod.all { it.isDigit() } && kod.length < 12 -> "Jen z číslic musí mít aspoň 12 znaků – nebo přidej písmena"
+            kod.length < 10 -> "Aspoň 10 znaků"
+            kod.all { it.isDigit() } && kod.length < 14 -> "Jen z číslic musí mít aspoň 14 znaků"
+            kod.lowercase().toSet().size < 6 -> "Moc se opakují stejné znaky"
+            SLABY.matches(kod) && kod.length < 16 -> "Jedno slovo s číslicemi uhodne počítač za chvíli. Dej aspoň tři slova nebo navržený kód."
             else -> null
         }
+
+        /** Jedno slovo (jméno, "heslo"), kolem něj nanejvýš číslice a znaménka. */
+        private val SLABY = Regex("""[^\p{L}]*\p{L}+[^\p{L}]*""")
+
+        /** Náhodný kód ze slabik, dá se vyslovit i opsat: přes 50 bitů. */
+        fun navrhniKod(): String {
+            val s = "bdfghjklmnprstvz"
+            val a = "aeiou"
+            val r = java.security.SecureRandom()
+            while (true) {
+                val k = (1..4).joinToString("-") { (1..2).joinToString("") { "${s[r.nextInt(s.length)]}${a[r.nextInt(a.length)]}" } } + "-" + (10 + r.nextInt(90))
+                if (chybaKodu(k) == null) return k
+            }
+        }
+
+        /** Kdo se složkou pracuje; nastaví aplikace, aby po pádu poznala vlastní rozdělanou práci. */
+        @Volatile var zarizeni = "neznámé"
+        private val bezi = HashSet<String>()
 
         private fun b64(b: ByteArray) = Base64.getEncoder().encodeToString(b)
         private fun zB64(s: String) = Base64.getDecoder().decode(s)
@@ -164,6 +192,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         }
 
         private fun rozbal(kod: String, o: JSONObject): ByteArray? {
+            if (o.getInt("iter") !in ITERACE_MEZE) return null
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(
                 Cipher.DECRYPT_MODE, odvod(kod, zB64(o.getString("salt")), o.getInt("iter")),
@@ -197,6 +226,21 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
 
         private fun platny(o: JSONObject) = o.has("id") && o.has("kod") && o.has("zaloha")
 
+        /** Podpis hlavním klíčem: pozná klíčový soubor poškozený nebo podstrčený, i když se odemyká otiskem. */
+        private fun podpis(o: JSONObject, master: ByteArray): String {
+            val m = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(master, "HmacSHA256")) }
+            val casti = listOf("kod", "zaloha").flatMap { k ->
+                val x = o.getJSONObject(k)
+                listOf(x.getString("salt"), x.getInt("iter").toString(), x.getString("iv"), x.getString("klic"))
+            }
+            return b64(m.doFinal(("klic.json|" + o.getString("id") + "|" + casti.joinToString("|")).toByteArray()))
+        }
+
+        private fun podepsany(o: JSONObject, master: ByteArray) =
+            runCatching { o.has("podpis") && o.getString("podpis") == podpis(o, master) }.getOrDefault(false)
+
+        private fun zKopie(k: String?): JSONObject? = k?.let { x -> runCatching { JSONObject(x) }.getOrNull()?.takeIf { platny(it) } }
+
         private fun klice(s: Sklad): List<JSONObject> = listOf(KLIC, KLIC2).filter { s.existuje(it) }.mapNotNull { c ->
             val b = s.cti(c).use { it.readBytes() }
             runCatching { JSONObject(String(b)) }.getOrNull()?.takeIf { platny(it) }
@@ -205,7 +249,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         /** Klíč ze složky; když chybí nebo je poškozený, obnoví se z kopie v telefonu (je zabalená kódem). */
         fun nactiKlic(s: Sklad, kopie: String? = null): JSONObject {
             klice(s).firstOrNull()?.let { return it }
-            val o = kopie?.let { k -> runCatching { JSONObject(k) }.getOrNull()?.takeIf { platny(it) } }
+            val o = zKopie(kopie)
                 ?: throw IOException("Soubor s klíčem (_ZAMEK/klic.json) chybí nebo je poškozený. Zkus telefon, na kterém složku otevíráš, nebo zálohu.")
             ulozKlic(s, o)
             return o
@@ -227,7 +271,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
             overKlic(o, "kod", kod, master)
             overKlic(o, "zaloha", zachranny, master)
             s.pis(VAROVANI).use { it.write("Tady jsou zašifrované soubory a klíč. Když tuhle složku smažeš nebo změníš, o soubory přijdeš.\r\n".toByteArray()) }
-            ulozKlic(s, o)
+            ulozKlic(s, o.put("podpis", podpis(o, master)))
             s.pis(STRANKA).use { it.write(stranka) }
             return z to zachranny
         }
@@ -240,18 +284,22 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         /** Odemkne kódem nebo záchranným kódem. null = špatný kód. */
         fun odemkni(s: Sklad, kod: String, kopie: String? = null): Zamek? {
             nactiKlic(s, kopie)
-            // Po přerušené změně kódu se obě kopie klíče můžou lišit, proto se zkusí obě.
-            for (o in klice(s)) {
-                val master = rozbal(kod, o.getJSONObject("kod"))
-                    ?: upravZachranny(kod)?.let { rozbal(it, o.getJSONObject("zaloha")) } ?: continue
-                return otevri(s, o.getString("id"), master)
+            // Kopie klíče se můžou lišit (přerušená změna kódu, poškození, podvrh), proto se zkusí všechny i ta z telefonu.
+            for (o in klice(s) + listOfNotNull(zKopie(kopie))) {
+                val master = runCatching {
+                    rozbal(kod, o.getJSONObject("kod")) ?: upravZachranny(kod)?.let { rozbal(it, o.getJSONObject("zaloha")) }
+                }.getOrNull() ?: continue
+                val z = Zamek(s, o.getString("id"), SecretKeySpec(master, "AES"))
+                z.nactiIndex()
+                z.srovnejKlic(o)
+                return z
             }
             return null
         }
 
         /** Odemkne hlavním klíčem, který uvolnil otisk prstu. */
-        fun otevri(s: Sklad, id: String, master: ByteArray): Zamek =
-            Zamek(s, id, SecretKeySpec(master, "AES")).also { it.nactiIndex() }
+        fun otevri(s: Sklad, id: String, master: ByteArray, kopie: String? = null): Zamek =
+            Zamek(s, id, SecretKeySpec(master, "AES")).also { it.nactiIndex(); it.srovnejKlic(zKopie(kopie)) }
 
         fun volnaCesta(cesta: String, obsazene: (String) -> Boolean): String {
             if (!obsazene(cesta)) return cesta
@@ -266,12 +314,97 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         }
     }
 
+    // ---------- výlučný přístup ----------
+
+    private var hloubka = 0
+
+    /** Změny smí dělat vždy jen jedno zařízení: jedno by jinak mohlo mazat to, co druhé právě obnovuje. */
+    private fun <T> prace(blok: () -> T): T {
+        if (hloubka > 0) return blok()
+        if (!synchronized(bezi) { bezi.add(id) }) throw IOException("V téhle složce už jedna operace běží, počkej na ni")
+        try {
+            if (!sklad.mkdirNova(PRACE)) {
+                if (!sklad.existuje(PRACE)) throw IOException("Zámek tu už není nebo do složky nejde zapisovat")
+                if (ciziPrace()) throw IOException("Se složkou právě pracuje jiné zařízení (nebo tam skončilo uprostřed)")
+            }
+            sklad.pis(PRACE_KDO).use { it.write(zarizeni.toByteArray()) }
+            hloubka++
+            try {
+                return blok()
+            } finally {
+                hloubka--
+                runCatching { uvolni() }
+            }
+        } finally {
+            synchronized(bezi) { bezi.remove(id) }
+        }
+    }
+
+    private fun ciziPrace() = sklad.existuje(PRACE) &&
+        (!sklad.existuje(PRACE_KDO) || String(sklad.cti(PRACE_KDO).use { it.readBytes() }) != zarizeni)
+
+    private fun uvolni() {
+        if (sklad.existuje(PRACE_KDO)) sklad.smaz(PRACE_KDO)
+        if (sklad.existuje(PRACE)) sklad.smazSlozku(PRACE)
+    }
+
+    /** Zruší cizí značku. Jen na výslovný pokyn, když druhé zařízení opravdu nepracuje. */
     @Synchronized
-    fun zmenKod(novy: String) {
+    fun prevezmi() = uvolni()
+
+    // ---------- klíč ----------
+
+    /** true = klíč na úložišti není v pořádku a nešel opravit; otisk funguje, ale kód by nemusel. */
+    @Volatile var klicVadny = false
+        private set
+
+    /** Obě kopie klíče na úložišti mají být shodné a podepsané; jinak se přepíšou ověřenou. */
+    private fun srovnejKlic(overeny: JSONObject?) {
+        val l = klice(sklad)
+        val vzor = when {
+            overeny != null && podepsany(overeny, klic.encoded) -> overeny
+            // Klíč bez podpisu (zkušební verze).
+            overeny != null && !overeny.has("podpis") -> overeny.put("podpis", podpis(overeny, klic.encoded))
+            else -> l.firstOrNull { podepsany(it, klic.encoded) }
+        }
+        if (vzor == null) { klicVadny = true; return }
+        klicVadny = false
+        val p = vzor.getString("podpis")
+        if (l.size == 2 && l.all { podepsany(it, klic.encoded) && it.getString("podpis") == p }) return
+        // Neopravený klíč nesmí zabránit otevření, zkusí se to příště.
+        runCatching { prace { ulozKlic(sklad, vzor) } }
+    }
+
+    /** Ověřený klíčový soubor pro uložení kopie mimo úložiště, null = na úložišti žádný v pořádku není. */
+    @Synchronized
+    fun platnyKlic(): String? = klice(sklad).firstOrNull { podepsany(it, klic.encoded) }?.toString()
+
+    /** Vrací nový záchranný kód, pokud se ten původní nedal zachovat. */
+    @Synchronized
+    fun zmenKod(novy: String): String? = prace {
         chybaKodu(novy)?.let { throw IOException(it) }
-        val o = nactiKlic(sklad).put("kod", zabal(novy, klic.encoded))
+        val stary = klice(sklad).firstOrNull { podepsany(it, klic.encoded) }
+        val o = JSONObject().put("verze", 1).put("id", id).put("kod", zabal(novy, klic.encoded))
+        var zachranny: String? = null
+        if (stary != null) o.put("zaloha", stary.getJSONObject("zaloha"))
+        else {
+            val n = novyZachranny()
+            o.put("zaloha", zabal(n, klic.encoded))
+            overKlic(o, "zaloha", n, klic.encoded)
+            zachranny = n
+        }
         overKlic(o, "kod", novy, klic.encoded)
-        ulozKlic(sklad, o)
+        ulozKlic(sklad, o.put("podpis", podpis(o, klic.encoded)))
+        klicVadny = false
+        zachranny
+    }
+
+    /** Stránka pro počítač by mohla být podvržená a krást kód; vrátí ji do stavu z aplikace. true = lišila se. */
+    @Synchronized
+    fun srovnejStranku(b: ByteArray): Boolean {
+        if (sklad.existuje(STRANKA) && sklad.cti(STRANKA).use { it.readBytes() }.contentEquals(b)) return false
+        sklad.pis(STRANKA).use { it.write(b) }
+        return true
     }
 
     // ---------- seznam ----------
@@ -304,8 +437,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     private fun obnovIndex(): List<VZamku> {
         val slozky = runCatching { rozlustiIndex(sklad.cti(INDEX_ZAL).use { it.readBytes() }).filter { it.slozka } }.getOrDefault(emptyList())
         val nove = ArrayList<VZamku>()
-        sklad.mkdir(DATA)
-        for (p in sklad.seznam(DATA)) {
+        for (p in data()) {
             // Stačí první blok (1 MB); bajt navíc říká, že za ním ještě něco je.
             val zacatek = sklad.cti("$DATA/${p.jmeno}").use { v ->
                 val b = ByteArray(Krypto.PRVNI_BLOK + 1)
@@ -318,7 +450,8 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
             v.meta?.let { nove += zJson(it) }
         }
         val vysl = slozky + pridejBezKolize(emptyList(), nove)
-        zapisIndex(vysl)
+        // Když se zrovna zapisovat nedá (pracuje jiné zařízení, plný disk), složka se musí otevřít i tak.
+        if (hloubka > 0) zapisIndex(vysl) else runCatching { prace { zapisIndex(vysl) } }
         return vysl
     }
 
@@ -389,6 +522,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     private fun zasifruj(cesta: String, orig: String, delka: Long, zmeneno: Long, otevri: () -> InputStream, pricti: (Long) -> Unit): VZamku {
         val id = UUID.randomUUID().toString()
         val cil = "$DATA/$id"
+        sklad.mkdir(DATA)
         try {
             val hlava = json(VZamku(id, cesta, delka, zmeneno, orig)).toString().toByteArray()
             val predpona = ByteBuffer.allocate(4 + hlava.size).putInt(hlava.size).put(hlava).array()
@@ -451,9 +585,12 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         }
     }
 
+    /** Po přerušeném rušení zámku už složka s daty nemusí existovat. */
+    private fun data() = if (sklad.existuje(DATA)) sklad.seznam(DATA) else emptyList()
+
     private fun idSirotku(): List<PolSkladu> {
         val zname = polozky.mapTo(HashSet()) { it.id }
-        return sklad.seznam(DATA).filter { it.jmeno !in zname }
+        return data().filter { it.jmeno !in zname }
     }
 
     @Synchronized
@@ -461,7 +598,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
         val v = projdiVolne().soubory
         val kopie = kopieV(polozky)
         val o = v.count { kopie(it) != null }
-        return StavZamku(v.size - o, o, idSirotku().size)
+        return StavZamku(v.size - o, o, idSirotku().size, ciziPrace())
     }
 
     /** Provede práci soubor po souboru. Vadný soubor přeskočí, při ztrátě spojení nebo třech chybách za sebou skončí. */
@@ -477,7 +614,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
                 hotovo++
                 vRade = 0
             } catch (e: Exception) {
-                if (preruseno != null || ++vRade >= 3 || runCatching { sklad.existuje(DATA) }.getOrDefault(false) != true) throw e
+                if (preruseno != null || ++vRade >= 3 || runCatching { sklad.existuje(SLOZKA) }.getOrDefault(false) != true) throw e
                 chyby += "$jmeno: ${e.message ?: e.javaClass.simpleName}"
             }
         }
@@ -486,7 +623,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
 
     /** Zašifruje, co ve složce leží nezašifrované. Originály NEMAŽE, to dělá až [smazOriginaly]. */
     @Synchronized
-    fun zasifrujVolne(krok: Krok): Vysledek {
+    fun zasifrujVolne(krok: Krok): Vysledek = prace { zasifrujVolneUvnitr(krok) }
+
+    private fun zasifrujVolneUvnitr(krok: Krok): Vysledek {
         nactiIndex()
         val v = projdiVolne()
         val kopie = kopieV(polozky)
@@ -535,7 +674,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
      * a originál i zašifrovaná kopie se znovu přečetly celé a jsou shodné.
      */
     @Synchronized
-    fun smazOriginaly(krok: Krok): Vysledek {
+    fun smazOriginaly(krok: Krok): Vysledek = prace { smazOriginalyUvnitr(krok) }
+
+    private fun smazOriginalyUvnitr(krok: Krok): Vysledek {
         trvale(sklad)
         if (klice(sklad).isEmpty()) throw IOException("Ve složce chybí klíč, originály nechávám")
         nactiIndex()
@@ -572,7 +713,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
      * Nečitelné zbytky odloží stranou, nemaže je.
      */
     @Synchronized
-    fun pripojSirotky(krok: Krok): Vysledek {
+    fun pripojSirotky(krok: Krok): Vysledek = prace { pripojSirotkyUvnitr(krok) }
+
+    private fun pripojSirotkyUvnitr(krok: Krok): Vysledek {
         nactiIndex()
         val sir = idSirotku()
         val celkem = sir.sumOf { it.velikost }.coerceAtLeast(1)
@@ -627,7 +770,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
 
     /** Přidá soubor odjinud (z telefonu) do dané podsložky. */
     @Synchronized
-    fun pridej(cesta: String, delka: Long, otevri: () -> InputStream, pricti: (Long) -> Unit) {
+    fun pridej(cesta: String, delka: Long, otevri: () -> InputStream, pricti: (Long) -> Unit) = prace {
         nactiIndex()
         val p = zasifruj(volnaCesta(cesta) { c -> polozky.any { it.cesta == c } }, "", delka, System.currentTimeMillis(), otevri, pricti)
         zmenIndex { pridejBezKolize(it, listOf(p)) }
@@ -645,7 +788,7 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
     }
 
     @Synchronized
-    fun smaz(vyber: Collection<VZamku>) {
+    fun smaz(vyber: Collection<VZamku>) = prace {
         val pryc = vyber.mapTo(HashSet()) { it.id to it.cesta }
         zmenIndex { l -> l.filter { (it.id to it.cesta) !in pryc } }
         vyber.filter { !it.slozka }.forEach { runCatching { sklad.smaz("$DATA/${it.id}") } }
@@ -656,7 +799,9 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
      * když jsou všechny soubory obnovené, znovu přečtené a zapsané na disku. Jinak zámek zůstane.
      */
     @Synchronized
-    fun zrus(krok: Krok): Vysledek {
+    fun zrus(krok: Krok): Vysledek = prace { zrusUvnitr(krok) }
+
+    private fun zrusUvnitr(krok: Krok): Vysledek {
         nactiIndex()
         if (idSirotku().isNotEmpty()) pripojSirotky(krok)
         val celkem = (polozky.sumOf { it.velikost } * 2).coerceAtLeast(1)
@@ -712,7 +857,8 @@ class Zamek private constructor(val sklad: Sklad, val id: String, private val kl
             sklad.smazSlozku(d)
         }
         val zbytek = sklad.seznam(SLOZKA).map { "$SLOZKA/${it.jmeno}" }
-        (zbytek.filter { it != KLIC } + zbytek.filter { it == KLIC }).forEach { sklad.smaz(it) }
+        (zbytek.filter { it != KLIC && it != PRACE } + zbytek.filter { it == KLIC }).forEach { sklad.smaz(it) }
+        uvolni()
         sklad.smazSlozku(SLOZKA)
         return pj.vysledek()
     }

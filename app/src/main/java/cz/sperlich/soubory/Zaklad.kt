@@ -28,6 +28,9 @@ class App : Application(), ImageLoaderFactory {
         super.onCreate()
         Nastaveni.init(this)
         PripojeniUloziste.nacti(this)
+        val p = getSharedPreferences("zamky", MODE_PRIVATE)
+        Zamek.zarizeni = p.getString("zarizeni", null)
+            ?: java.util.UUID.randomUUID().toString().also { p.edit().putString("zarizeni", it).commit() }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -128,6 +131,7 @@ fun otevrit(ctx: Context, f: File, vyber: Boolean = false) {
         val cil = if (vyber) Intent.createChooser(i, "Otevřít v…") else i
         ctx.startActivity(cil.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (e: ActivityNotFoundException) {
+        Trezor.nezamykat = false
         zprava(ctx, "Žádná aplikace tento soubor neumí otevřít")
     }
 }

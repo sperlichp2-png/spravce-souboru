@@ -103,12 +103,14 @@ async function odvod(kod,o){
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:zB64(o.salt),iterations:o.iter},m,{name:'AES-GCM',length:256},false,['decrypt']);
 }
 async function rozbal(kod,o){
+  if(!(o.iter>=1e5&&o.iter<=5e6))return null;
   const k=await odvod(kod,o);let m;
   try{m=await crypto.subtle.decrypt({name:'AES-GCM',iv:zB64(o.iv)},k,zB64(o.klic))}catch(e){return null}
   return crypto.subtle.importKey('raw',m,'AES-GCM',false,['decrypt']);
 }
-async function nactiKlic(){
-  for(const c of['_ZAMEK/klic.json','_ZAMEK/klic-2.json'])try{const o=JSON.parse(await(await cti(c)).text());if(o.kod&&o.zaloha)return o}catch(e){}
+async function nactiKlice(){
+  const l=[];for(const c of['_ZAMEK/klic.json','_ZAMEK/klic-2.json'])try{const o=JSON.parse(await(await cti(c)).text());if(o.kod&&o.zaloha)l.push(o)}catch(e){}
+  if(l.length)return l;
   throw Error('Tady není zamčená složka. Vyber tu, ve které je podsložka _ZAMEK.');
 }
 
@@ -125,13 +127,15 @@ $('vstup').onchange=e=>{
 };
 async function vybrano(f){
   cti=f;
-  try{await nactiKlic();$('k1').hidden=true;$('k2').hidden=false;$('kod').focus()}catch(e){stav(e.message,true)}
+  try{await nactiKlice();$('k1').hidden=true;$('k2').hidden=false;$('kod').focus()}catch(e){stav(e.message,true)}
 }
 $('k2').onsubmit=async e=>{
   e.preventDefault();const kod=$('kod').value;$('odemkni').disabled=true;stav('Odemykám…');
   try{
-    const o=await nactiKlic();klic=await rozbal(kod,o.kod);
-    if(!klic){const z=kod.toUpperCase().replace(/[^A-Z2-7]/g,'');if(z.length===32)klic=await rozbal(z.match(/.{4}/g).join('-'),o.zaloha)}
+    klic=null;const z=kod.toUpperCase().replace(/[^A-Z2-7]/g,'');
+    for(const o of await nactiKlice())try{
+      klic=await rozbal(kod,o.kod)||(z.length===32?await rozbal(z.match(/.{4}/g).join('-'),o.zaloha):null);if(klic)break;
+    }catch(x){}
     if(!klic){stav('Špatný kód',true);return}
     let f;try{f=await cti('_ZAMEK/index.bin')}catch(x){throw Error('Chybí seznam souborů. Odemkni složku jednou v telefonu, tím se opraví.')}
     let j=new Uint8Array(0);for await(const b of bloky(f,klic))j=spoj(j,b);
@@ -156,11 +160,13 @@ function kresli(){
   if(!ul.children.length){const li=document.createElement('li');li.textContent='Prázdná složka';ul.append(li)}
 }
 const TYPY={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp',mp4:'video/mp4',m4v:'video/mp4',mov:'video/mp4',webm:'video/webm',mp3:'audio/mpeg',m4a:'audio/mp4',ogg:'audio/ogg',wav:'audio/wav',flac:'audio/flac',pdf:'application/pdf',txt:'text/plain',md:'text/plain',csv:'text/plain',json:'text/plain',log:'text/plain'};
+/** Jméno, které vezme i Windows. */
+const jmeno=s=>s.replace(/[<>:"\/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'_').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i,'_$1');
 async function akce(f){try{await f()}catch(e){if(e.name!=='AbortError')stav(e.message,true);else stav('')}}
 function stahni(b,z){const a=document.createElement('a'),u=URL.createObjectURL(b);a.href=u;a.download=z;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}
 const uloz=(p,z)=>akce(async()=>{
-  if(!window.showSaveFilePicker)return stahni(await blob(p),z);
-  const w=await(await showSaveFilePicker({suggestedName:z})).createWritable();await zapis(p,w);stav('Uloženo: '+z);
+  if(!window.showSaveFilePicker)return stahni(await blob(p),jmeno(z));
+  const w=await(await showSaveFilePicker({suggestedName:jmeno(z)})).createWritable();await zapis(p,w);stav('Uloženo: '+z);
 });
 async function zapis(p,w){let n=0;try{for await(const b of obsah(p)){await w.write(b);n+=b.length;stav('Ukládám '+p.cesta+' – '+Math.round(100*n/(p.velikost||1))+' %')}await w.close()}catch(e){try{await w.abort()}catch(x){}throw e}}
 const otevri=(p,z)=>akce(async()=>{
@@ -175,12 +181,16 @@ $('zavri').onclick=()=>$('nahled').close();$('nahled').onclose=zavriNahled;
 $('vse').onclick=()=>akce(async()=>{
   const cil=await showDirectoryPicker({mode:'readwrite',id:'cil'}),pre=dir?dir+'/':'';let n=0;
   for await(const _ of cil.keys())throw Error('Vyber prázdnou složku, ať se nic nepřepíše.');
-  for(const p of polozky)if(p.cesta.startsWith(pre)){
-    const x=p.cesta.slice(pre.length).split('/');let h=cil;
+  const pouzite=new Set(),chyby=[];
+  for(const p of polozky)if(p.cesta.startsWith(pre))try{
+    let c=p.cesta.slice(pre.length).split('/').map(jmeno).join('/');
+    if(p.id)for(let i=1,z=c;pouzite.has(c.toLowerCase());i++)c=z.replace(/(\.[^.\/]*)?$/,' ('+i+')$1');
+    pouzite.add(c.toLowerCase());
+    const x=c.split('/');let h=cil;
     for(const s of p.id?x.slice(0,-1):x)h=await h.getDirectoryHandle(s,{create:true});
     if(p.id){await zapis(p,await(await h.getFileHandle(x.at(-1),{create:true})).createWritable());n++}
-  }
-  stav('Uloženo souborů: '+n);
+  }catch(e){chyby.push(p.cesta+': '+e.message)}
+  stav('Uloženo souborů: '+n+(chyby.length?'. Nepovedlo se '+chyby.length+': '+chyby.slice(0,20).join('; '):''),chyby.length>0);
 });
 </script>
 </body>

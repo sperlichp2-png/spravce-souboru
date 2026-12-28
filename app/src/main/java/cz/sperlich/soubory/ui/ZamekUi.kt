@@ -182,15 +182,19 @@ fun ZamekObr(o: Obr.Zamek) {
             is StavSlozky.Volna -> NovyZamek(pad) { kod ->
                 scope.launch {
                     val v = sPrubehem(ctx, "Připravuji zámek… (i několik minut)") {
-                        Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also { Zamky.ulozKopiiKlice(ctx, o.misto, s.sklad) }
+                        Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also { Zamky.ulozKopiiKlice(ctx, o.misto, it.first) }
                     }
                     if (v != null) { Zamky.nastav(o.misto, v.first); zachranny = v } else pokus++
                 }
             }
-            is StavSlozky.Zamcena -> OdemknoutZamek(pad, s.sklad, s.id, scope) {
+            is StavSlozky.Zamcena -> OdemknoutZamek(pad, s.sklad, s.id, Zamky.kopieKlice(ctx, o.misto), scope) {
                 Zamky.nastav(o.misto, it)
                 val app = ctx.applicationContext
-                Thread { synchronized(it) { Zamky.ulozKopiiKlice(app, o.misto, it.sklad) } }.start()
+                Thread {
+                    Zamky.ulozKopiiKlice(app, o.misto, it)
+                    if (runCatching { it.srovnejStranku(Zamky.stranka(app)) }.getOrDefault(false))
+                        zprava(app, "Soubor ${Zamek.STRANKA} byl jiný než v aplikaci (starší verze nebo cizí úprava). Obnovil jsem ho.")
+                }.start()
             }
         }
     }
@@ -222,6 +226,7 @@ private fun Formular(pad: PaddingValues, obsah: @Composable () -> Unit) {
 private fun NovyZamek(pad: PaddingValues, zamknout: (String) -> Unit) {
     var kod by remember { mutableStateOf("") }
     var kod2 by remember { mutableStateOf("") }
+    var navrh by remember { mutableStateOf<String?>(null) }
     val chyba = when {
         kod.isEmpty() -> null
         Zamek.chybaKodu(kod) != null -> Zamek.chybaKodu(kod)
@@ -234,7 +239,15 @@ private fun NovyZamek(pad: PaddingValues, zamknout: (String) -> Unit) {
             "Zašifruje se obsah i názvy všech souborů a podsložek. Originály zatím zůstanou. Smažeš je sám, až si vyzkoušíš, že zašifrované soubory jdou otevřít.",
             textAlign = TextAlign.Center
         )
-        KodPole(kod, "Kód (aspoň 8 znaků, i písmena)") { kod = it }
+        val n = navrh
+        if (n == null) OutlinedButton(onClick = {
+            val k = Zamek.navrhniKod()
+            navrh = k
+            kod = k
+            kod2 = ""
+        }) { Text("Navrhnout silný kód") }
+        else SelectionContainer { Text(n, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleLarge) }
+        KodPole(kod, "Kód (aspoň 10 znaků)") { kod = it }
         KodPole(kod2, "Kód znovu") { kod2 = it }
         if (chyba != null) Text(chyba, color = MaterialTheme.colorScheme.error)
         Text(
@@ -275,7 +288,7 @@ private fun ZachrannyKod(kod: String, dal: () -> Unit) {
 }
 
 @Composable
-private fun OdemknoutZamek(pad: PaddingValues, sklad: Sklad, id: String, scope: CoroutineScope, hotovo: (Zamek) -> Unit) {
+private fun OdemknoutZamek(pad: PaddingValues, sklad: Sklad, id: String, kopie: String?, scope: CoroutineScope, hotovo: (Zamek) -> Unit) {
     val ctx = LocalContext.current
     var kod by remember { mutableStateOf("") }
     var chyba by remember { mutableStateOf<String?>(null) }
@@ -299,7 +312,7 @@ private fun OdemknoutZamek(pad: PaddingValues, sklad: Sklad, id: String, scope: 
             chyba = "Otisk teď nejde použít. Odemkni kódem a otisk zapni znovu."
             return
         }
-        otisk(ctx, "Odemknout složku", c) { h -> spust("Odemknutí selhalo") { Zamek.otevri(sklad, id, Zamky.otiskKlic(ctx, id, h)) } }
+        otisk(ctx, "Odemknout složku", c) { h -> spust("Odemknutí selhalo") { Zamek.otevri(sklad, id, Zamky.otiskKlic(ctx, id, h), kopie) } }
     }
 
     LaunchedEffect(Unit) { if (maOtisk) zkusOtisk() }
@@ -308,7 +321,7 @@ private fun OdemknoutZamek(pad: PaddingValues, sklad: Sklad, id: String, scope: 
         Text("Složka je zamčená", style = MaterialTheme.typography.headlineSmall)
         KodPole(kod, "Kód nebo záchranný kód") { kod = it; chyba = null }
         chyba?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-        Button(enabled = kod.isNotEmpty() && !pracuji, onClick = { val k = kod; spust("Špatný kód") { Zamek.odemkni(sklad, k) } }) {
+        Button(enabled = kod.isNotEmpty() && !pracuji, onClick = { val k = kod; spust("Špatný kód") { Zamek.odemkni(sklad, k, kopie) } }) {
             Text(if (pracuji) "Odemykám…" else "Odemknout")
         }
         if (maOtisk) OutlinedButton(enabled = !pracuji, onClick = { zkusOtisk() }) {
@@ -369,8 +382,9 @@ private fun ObsahZamku(o: Obr.Zamek, z: Zamek, scope: CoroutineScope, pokus: Int
     var obnova by remember { mutableIntStateOf(0) }
     val polozky = remember(z, obnova, pokus) { z.polozky }
     val radky = remember(polozky, o.dir) { radkyZamku(polozky, o.dir) }
-    var stav by remember { mutableStateOf(StavZamku(0, 0, 0)) }
+    var stav by remember { mutableStateOf(StavZamku(0, 0, 0, false)) }
     var chyby by remember { mutableStateOf<Vysledek?>(null) }
+    var novyZachranny by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var maOtisk by remember { mutableStateOf(Zamky.otiskZapnuty(ctx, z.id)) }
@@ -453,7 +467,7 @@ private fun ObsahZamku(o: Obr.Zamek, z: Zamek, scope: CoroutineScope, pokus: Int
                         var h = 0L
                         val nove = ArrayList<File>()
                         for (p in sez) {
-                            val c = File(koren, p.cesta.removePrefix(pre))
+                            val c = File(koren, Zamky.bezpecneJmeno(p.cesta.removePrefix(pre)))
                             if (p.slozka) { c.mkdirs(); continue }
                             c.parentFile!!.mkdirs()
                             val f = Soubory.volneJmeno(c.parentFile!!, c.name)
@@ -479,6 +493,12 @@ private fun ObsahZamku(o: Obr.Zamek, z: Zamek, scope: CoroutineScope, pokus: Int
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            if (stav.cizi) Karta(
+                "Se složkou právě pracuje jiné zařízení, nebo na něm práce skončila uprostřed. Do té doby nejdou dělat změny.", "Převzít…"
+            ) { dialog = "prevzit" }
+            if (z.klicVadny) Karta(
+                "Klíč na úložišti je poškozený nebo podvržený, tvůj kód nemusí fungovat. Dokud je složka otevřená, nastav nový.", "Nastavit nový kód"
+            ) { dialog = "kod" }
             if (stav.nezasifrovane > 0) Karta("Nezašifrovaných souborů ve složce: ${stav.nezasifrovane}", "Zašifrovat") { zasifruj(z) }
             if (stav.originaly > 0) Karta(
                 "Zašifrováno, ale originály jsou pořád čitelné: ${stav.originaly}. Zkus si pár zašifrovaných souborů otevřít, pak je smaž.",
@@ -516,7 +536,22 @@ private fun ObsahZamku(o: Obr.Zamek, z: Zamek, scope: CoroutineScope, pokus: Int
 
     chyby?.let { ChybyDialog(it) { chyby = null } }
 
+    novyZachranny?.let { k ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Nový záchranný kód") },
+            text = { SelectionContainer { Text("Původní už neplatí. Opiš si tenhle:\n\n$k") } },
+            confirmButton = { TextButton(onClick = { novyZachranny = null }) { Text("Mám opsáno") } }
+        )
+    }
+
     when (dialog) {
+        "prevzit" -> Potvrzeni(
+            "Převzít složku?", "Udělej to, jen když na druhém telefonu nic neběží. Dvě operace najednou by si mohly smazat soubory.", "Převzít",
+            ok = { dialog = null; operace("Přebírám…", { z.prevezmi() }) },
+            zrusit = { dialog = null }
+        )
+
         "originaly" -> Potvrzeni(
             "Smazat originály?",
             "Každý originál se před smazáním porovná se zašifrovanou kopií a smaže se, jen když jsou shodné. Pak půjdou soubory otevřít už jen kódem. Máš opsaný záchranný kód?",
@@ -556,7 +591,9 @@ private fun ObsahZamku(o: Obr.Zamek, z: Zamek, scope: CoroutineScope, pokus: Int
 
         "kod" -> ZmenaKodu({ dialog = null }) { k ->
             dialog = null
-            operace("Měním kód…", { z.zmenKod(k); Zamky.ulozKopiiKlice(ctx, o.misto, z.sklad) }) { zprava(ctx, "Kód změněn. Záchranný kód platí dál.") }
+            operace("Měním kód…", { (z.zmenKod(k) ?: "").also { Zamky.ulozKopiiKlice(ctx, o.misto, z) } }) {
+                if (it.isEmpty()) zprava(ctx, "Kód změněn. Záchranný kód platí dál.") else novyZachranny = it
+            }
         }
     }
 }
@@ -572,6 +609,10 @@ private fun ZmenaKodu(zavrit: () -> Unit, uloz: (String) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KodPole(kod, "Nový kód") { kod = it }
                 KodPole(kod2, "Nový kód znovu") { kod2 = it }
+                Text(
+                    "Kdo znal starý kód a má starší kopii složky, dostane se k ní dál. Pokud kód unikl, zámek zruš a složku zamkni znovu.",
+                    style = MaterialTheme.typography.bodySmall
+                )
                 if (kod.isNotEmpty()) Zamek.chybaKodu(kod)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },

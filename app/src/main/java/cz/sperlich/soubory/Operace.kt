@@ -55,8 +55,8 @@ fun chybaText(e: Throwable): String {
     val m = e.message ?: e.javaClass.simpleName
     return when {
         m.contains("Auth fail", true) || m.contains("Auth cancel", true) -> "Špatné jméno nebo heslo k NAS"
-        m.contains("HostKey has been changed", true) ->
-            "Změnil se klíč serveru. Pokud jsi NAS přeinstaloval, dej v úpravě připojení „Zapomenout klíč serveru“."
+        m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->
+            "Server se hlásí jiným klíčem než dřív, může to být podvrh. Pokud jsi NAS přeinstaloval, dej v úpravě připojení „Zapomenout klíč serveru“."
         m.contains("UnknownHost", true) || e is java.net.UnknownHostException -> "Server nenalezen – zkontroluj adresu"
         m.contains("timeout", true) || m.contains("timed out", true) -> "NAS neodpovídá – jsi na domácí Wi-Fi?"
         m.contains("Connection refused", true) -> "NAS odmítl spojení – běží na něm SSH/SFTP?"

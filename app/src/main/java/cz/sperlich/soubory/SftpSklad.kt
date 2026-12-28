@@ -51,6 +51,12 @@ class SftpSklad(private val koren: String, private val pripoj: () -> ChannelSftp
         if (!existuje(cesta)) w().mkdir(c(cesta))
     }
 
+    override fun mkdirNova(cesta: String): Boolean = try {
+        w().mkdir(c(cesta)); true
+    } catch (e: SftpException) {
+        false
+    }
+
     override fun prejmenuj(z: String, na: String) {
         // Některé servery by cíl tiše přepsaly.
         if (existuje(na)) throw IOException("Soubor $na už existuje")

@@ -79,6 +79,7 @@ import cz.sperlich.soubory.Obr
 import cz.sperlich.soubory.Soubory
 import cz.sperlich.soubory.Trezor
 import cz.sperlich.soubory.VTrezoru
+import cz.sperlich.soubory.Zamek
 import cz.sperlich.soubory.otevrit
 import cz.sperlich.soubory.sPrubehem
 import cz.sperlich.soubory.velikost
@@ -117,11 +118,11 @@ fun TrezorObr() {
 private fun PinPole(hodnota: String, zmena: (String) -> Unit, popis: String) {
     OutlinedTextField(
         value = hodnota,
-        onValueChange = { zmena(it.filter(Char::isDigit).take(12)) },
+        onValueChange = { zmena(it) },
         label = { Text(popis) },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -144,15 +145,16 @@ private fun ZalozitTrezor() {
                 "Fotky a soubory v trezoru budou zašifrované (AES-256). Nikde jinde v telefonu nebudou vidět.",
                 textAlign = TextAlign.Center
             )
-            PinPole(pin, { pin = it }, "PIN (aspoň 4 číslice)")
-            PinPole(pin2, { pin2 = it }, "PIN znovu")
+            PinPole(pin, { pin = it }, "Kód (aspoň 10 znaků)")
+            PinPole(pin2, { pin2 = it }, "Kód znovu")
+            if (pin.isNotEmpty()) Zamek.chybaKodu(pin)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(
-                "Pozor: když PIN zapomeneš, obsah trezoru už nikdo neotevře.",
+                "Pozor: když kód zapomeneš, obsah trezoru už nikdo neotevře.",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center
             )
             Button(
-                enabled = pin.length >= 4 && pin == pin2,
+                enabled = Zamek.chybaKodu(pin) == null && pin == pin2,
                 onClick = {
                     scope.launch {
                         sPrubehem(ctx, "Zakládám trezor…") { Trezor.zalozit(ctx, pin) }
@@ -175,7 +177,7 @@ private fun OdemknoutTrezor() {
     fun zkusOtisk() {
         val c = Trezor.bioSifraOdemknout(ctx)
         if (c == null) {
-            chyba = "Otisk prstu se změnil – odemkni PINem a otisk zapni znovu."
+            chyba = "Otisk prstu se změnil – odemkni kódem a otisk zapni znovu."
             return
         }
         otisk(ctx, "Odemknout trezor", c) { hotova ->
@@ -191,7 +193,7 @@ private fun OdemknoutTrezor() {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { Trezor.odemknoutPinem(pin) }.getOrDefault(false) }
             pracuji = false
-            if (!ok) { chyba = "Špatný PIN"; pin = "" }
+            if (!ok) { chyba = "Špatný kód"; pin = "" }
         }
     }
 
@@ -206,7 +208,7 @@ private fun OdemknoutTrezor() {
             Spacer(Modifier.height(24.dp))
             Icon(Icons.Filled.Lock, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Text("Trezor je zamčený", style = MaterialTheme.typography.headlineSmall)
-            PinPole(pin, { pin = it; chyba = null }, "PIN")
+            PinPole(pin, { pin = it; chyba = null }, "PIN nebo kód")
             chyba?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(enabled = pin.length >= 4 && !pracuji, onClick = { odemkni() }) {
                 Text(if (pracuji) "Odemykám…" else "Odemknout")
@@ -295,7 +297,7 @@ private fun ObsahTrezoru() {
                                 }
                             }
                         )
-                        DropdownMenuItem(text = { Text("Změnit PIN") }, onClick = { menu = false; dialog = "pin" })
+                        DropdownMenuItem(text = { Text("Změnit kód") }, onClick = { menu = false; dialog = "pin" })
                     }
                 }
             } else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vybrane.addAll(zobrazene) }) {
@@ -381,18 +383,19 @@ private fun ZmenaPinu(zavrit: () -> Unit) {
     var pin2 by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = zavrit,
-        title = { Text("Změnit PIN") },
+        title = { Text("Změnit kód") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PinPole(pin, { pin = it }, "Nový PIN")
-                PinPole(pin2, { pin2 = it }, "Nový PIN znovu")
+                PinPole(pin, { pin = it }, "Nový kód (aspoň 10 znaků)")
+                PinPole(pin2, { pin2 = it }, "Nový kód znovu")
+                if (pin.isNotEmpty()) Zamek.chybaKodu(pin)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = pin.length >= 4 && pin == pin2, onClick = {
+            TextButton(enabled = Zamek.chybaKodu(pin) == null && pin == pin2, onClick = {
                 scope.launch {
-                    val ok = sPrubehem(ctx, "Měním PIN…") { Trezor.zmenitPin(pin) }
-                    if (ok != null) zprava(ctx, "PIN změněn")
+                    val ok = sPrubehem(ctx, "Měním kód…") { Trezor.zmenitPin(pin) }
+                    if (ok != null) zprava(ctx, "Kód změněn")
                     zavrit()
                 }
             }) { Text("Uložit") }
