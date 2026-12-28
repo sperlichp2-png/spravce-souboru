@@ -18,22 +18,24 @@ android {
         versionName "1.0." + cisloSestaveni
     }
 
+    // Podpisový klíč není v repozitáři. Workflow ho předá z GitHub secretu PODPIS.
+    def klicSoubor = System.getenv('PODPIS_SOUBOR')
     signingConfigs {
-        pevny {
-            storeFile file('podpis.jks')
-            storePassword 'spravce123'
-            keyAlias 'spravce'
-            keyPassword 'spravce123'
+        if (klicSoubor) {
+            pevny {
+                storeFile file(klicSoubor)
+                storeType 'PKCS12'
+                storePassword System.getenv('PODPIS_HESLO')
+                keyAlias 'spravce'
+                keyPassword System.getenv('PODPIS_HESLO')
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.pevny
-        }
-        debug {
-            signingConfig signingConfigs.pevny
+            if (klicSoubor) signingConfig signingConfigs.pevny
         }
     }
 
