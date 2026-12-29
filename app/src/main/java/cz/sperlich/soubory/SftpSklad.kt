@@ -7,6 +7,12 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Příkazy knihovny berou * ? [ a \\ jako zástupné znaky. Bez uvození by smazání souboru "a*" smazalo i všechno od "a". */
+internal fun sftpUvod(cesta: String) = cesta.replace(Regex("""[\\*?\[]""")) { "\\" + it.value }
+
+/** Jméno poslané serverem. Škodlivý server by přes "../" mohl zapisovat mimo cílovou složku. */
+internal fun sftpJmenoOk(j: String) = j.isNotEmpty() && j != "." && j != ".." && '/' !in j && '\u0000' !in j
+
 /**
  * Složka na NAS. Čtení a zápis mají každý své spojení, protože při šifrování běží současně.
  * Rozepsaný přenos se po výpadku nikdy nenavazuje – skončí chybou a soubor se zpracuje znovu.
@@ -25,14 +31,14 @@ class SftpSklad(private val koren: String, private val pripoj: () -> ChannelSftp
     }
 
     private fun c(cesta: String) = if (cesta.isEmpty()) koren else koren.trimEnd('/') + "/" + cesta
-    /** Příkazy knihovny berou * ? [ a \ jako zástupné znaky, ve jménech se musí uvodit. */
-    private fun u(cesta: String) = c(cesta).replace(Regex("""[\\*?\[]""")) { "\\" + it.value }
+    private fun u(cesta: String) = sftpUvod(c(cesta))
 
     override fun seznam(cesta: String): List<PolSkladu> {
         val out = ArrayList<PolSkladu>()
         for (o in r().ls(u(cesta))) {
             val e = o as ChannelSftp.LsEntry
             if (e.filename == "." || e.filename == "..") continue
+            if (!sftpJmenoOk(e.filename)) throw IOException("Server poslal neplatné jméno souboru")
             out += PolSkladu(e.filename, e.attrs.isDir, e.attrs.isLink, e.attrs.size, e.attrs.mTime * 1000L)
         }
         return out

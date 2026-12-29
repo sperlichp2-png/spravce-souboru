@@ -11,12 +11,16 @@ import android.os.Looper
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -43,6 +47,25 @@ enum class Razeni(val popis: String) {
     NAZEV("Název"), DATUM("Datum (nejnovější)"), VELIKOST("Velikost (největší)")
 }
 
+enum class Vzhled(val popis: String) { SYSTEM("Podle telefonu"), SVETLY("Světlý"), TMAVY("Tmavý"), CERNY("Černý") }
+
+/** Změna souborů, po které se mají obrazovky načíst znovu. */
+object Zmeny {
+    var verze by mutableIntStateOf(0)
+        private set
+    fun nahlas() { verze++ }
+}
+
+/** Krátká zpráva dole, případně s tlačítkem (třeba Vrátit). */
+object Oznameni {
+    class Zprava(val text: String, val tlacitko: String?, val akce: () -> Unit)
+    val tok = MutableSharedFlow<Zprava>(extraBufferCapacity = 8)
+    fun ukaz(text: String, tlacitko: String? = null, akce: () -> Unit = {}) { tok.tryEmit(Zprava(text, tlacitko, akce)) }
+}
+
+/** Pro operace, které mají doběhnout, i když uživatel mezitím odejde z obrazovky. */
+val AppScope = MainScope()
+
 object Nastaveni {
     private lateinit var p: SharedPreferences
     private val _skryte = mutableStateOf(false)
@@ -56,10 +79,36 @@ object Nastaveni {
         get() = _razeni.value
         set(v) { _razeni.value = v; p.edit().putString("razeni", v.name).apply() }
 
+    private val _vzhled = mutableStateOf(Vzhled.SYSTEM)
+    private val _tapeta = mutableStateOf(false)
+    private val _mrizka = mutableStateOf(false)
+    private val _oblibene = mutableStateOf<List<String>>(emptyList())
+
+    var vzhled: Vzhled
+        get() = _vzhled.value
+        set(v) { _vzhled.value = v; p.edit().putString("vzhled", v.name).apply() }
+    var tapeta: Boolean
+        get() = _tapeta.value
+        set(v) { _tapeta.value = v; p.edit().putBoolean("tapeta", v).apply() }
+    var mrizka: Boolean
+        get() = _mrizka.value
+        set(v) { _mrizka.value = v; p.edit().putBoolean("mrizka", v).apply() }
+    val oblibene: List<String> get() = _oblibene.value
+
+    fun prepniOblibene(f: File) {
+        val c = f.absolutePath
+        _oblibene.value = if (c in oblibene) oblibene - c else oblibene + c
+        p.edit().putString("oblibene", JSONArray(oblibene).toString()).apply()
+    }
+
     fun init(ctx: Context) {
         p = ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE)
         _skryte.value = p.getBoolean("skryte", false)
         _razeni.value = runCatching { Razeni.valueOf(p.getString("razeni", "NAZEV")!!) }.getOrDefault(Razeni.NAZEV)
+        _vzhled.value = runCatching { Vzhled.valueOf(p.getString("vzhled", "SYSTEM")!!) }.getOrDefault(Vzhled.SYSTEM)
+        _tapeta.value = p.getBoolean("tapeta", false)
+        _mrizka.value = p.getBoolean("mrizka", false)
+        _oblibene.value = runCatching { JSONArray(p.getString("oblibene", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
     }
 }
 
@@ -115,6 +164,17 @@ fun druhJmena(jmeno: String): Druh {
 
 fun druhSouboru(f: File): Druh = if (f.isDirectory) Druh.SLOZKA else druhJmena(f.name)
 
+private val TEXTY = setOf(
+    "txt", "md", "json", "xml", "csv", "log", "ini", "conf", "cfg", "yml", "yaml", "srt", "sub", "html", "htm", "css", "js", "kt", "java",
+    "py", "sh", "bat", "ps1", "properties", "gradle", "toml", "m3u", "nfo", "sql"
+)
+
+fun jeText(jmeno: String) = pripona(jmeno) in TEXTY
+
+fun polozek(n: Int) = when (n) { 1 -> "1 položka"; in 2..4 -> "$n položky"; else -> "$n položek" }
+
+fun verzeAplikace(ctx: Context): String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+
 fun jeMedium(jmeno: String) = druhJmena(jmeno).let { it == Druh.OBRAZEK || it == Druh.VIDEO }
 
 fun zprava(ctx: Context, text: String) {
@@ -126,7 +186,9 @@ fun uriPro(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, ctx.pac
 fun otevrit(ctx: Context, f: File, vyber: Boolean = false) {
     val i = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uriPro(ctx, f), mimeJmena(f.name))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Dočasné kopie (trezor, NAS) jen ke čtení: úpravy by se stejně neuložily zpět.
+    if (!f.absolutePath.startsWith(ctx.cacheDir.absolutePath)) i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     try {
         val cil = if (vyber) Intent.createChooser(i, "Otevřít v…") else i
         ctx.startActivity(cil.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

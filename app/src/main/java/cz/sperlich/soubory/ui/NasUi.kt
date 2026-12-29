@@ -59,6 +59,7 @@ import cz.sperlich.soubory.Misto
 import cz.sperlich.soubory.Nas
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
+import cz.sperlich.soubory.NeznamyServer
 import cz.sperlich.soubory.Obr
 import cz.sperlich.soubory.Polozka
 import cz.sperlich.soubory.Pripojeni
@@ -195,16 +196,34 @@ fun NasObr(o: Obr.Nas) {
     val scope = rememberCoroutineScope()
     var obnova by remember { mutableIntStateOf(0) }
     var chybaDomov by remember { mutableStateOf<String?>(null) }
+    var neznamy by remember { mutableStateOf<NeznamyServer?>(null) }
+    neznamy?.let { n ->
+        AlertDialog(
+            onDismissRequest = { neznamy = null },
+            title = { Text("První připojení") },
+            text = {
+                Text(
+                    "NAS ${n.adresa} se hlásí tímhle otiskem:\n\n${n.otisk}\n\nPokud jsi doma na své Wi-Fi, potvrď ho. Příště aplikace NAS s jiným otiskem odmítne. " +
+                        "Otisk si můžeš ověřit přímo na NAS příkazem: ssh-keyscan localhost | ssh-keygen -lf -"
+                )
+            },
+            confirmButton = { Button(onClick = { Nas.potvrdit(o.p.id, n.otisk); neznamy = null; obnova++ }) { Text("Je to můj NAS") } },
+            dismissButton = { TextButton(onClick = { neznamy = null; Nav.zpet() }) { Text("Zrušit") } }
+        )
+    }
     val skryte = Nastaveni.skryte
 
     LaunchedEffect(obnova) {
         if (o.dir == null) {
             chybaDomov = null
             val d = withContext(Dispatchers.IO) { runCatching { Nas.domov(ctx, o.p) } }
-            d.onSuccess { o.domov = it; o.dir = it }.onFailure { chybaDomov = chybaText(it) }
+            d.onSuccess { o.domov = it; o.dir = it }.onFailure {
+                chybaDomov = chybaText(it)
+                if (it is NeznamyServer) neznamy = it
+            }
         }
     }
-    val vysledek by produceState<NasVysledek?>(null, o.dir, obnova, skryte) {
+    val vysledek by produceState<NasVysledek?>(null, o.dir, obnova, skryte, Nastaveni.razeni) {
         val d = o.dir ?: return@produceState
         value = null
         value = withContext(Dispatchers.IO) {
@@ -219,6 +238,10 @@ fun NasObr(o: Obr.Nas) {
         Nav.jdi(Obr.Zamek(Misto.Vzd(o.p, d)))
     }
     var dialog by remember { mutableStateOf<String?>(null) }
+    val misto by produceState<Pair<Long, Long>?>(null, o.dir != null) {
+        val d = o.dir
+        if (d != null) value = withContext(Dispatchers.IO) { runCatching { Nas.misto(ctx, o.p, d) }.getOrNull() }
+    }
     val vybrane = o.vybrane
     fun prepni(v: VzdSoubor) { if (v in vybrane) vybrane.remove(v) else vybrane.add(v) }
     val hotovo: () -> Unit = { vybrane.clear(); obnova++ }
@@ -229,14 +252,27 @@ fun NasObr(o: Obr.Nas) {
 
     Scaffold(
         topBar = {
-            if (vybrane.isEmpty()) Lista(o.p.nazev, o.dir ?: "Připojuji…") {
+            Column {
+            if (vybrane.isEmpty()) Lista(o.p.nazev, misto?.let { "${velikost(it.first)} volných z ${velikost(it.second)}" } ?: if (o.dir == null) "Připojuji…" else null) {
                 IconButton(onClick = { o.dir?.let { if (it != "/") o.dir = Nas.rodic(it) } }) {
                     Icon(Icons.Filled.ArrowUpward, "O úroveň výš")
                 }
                 IconButton(onClick = { obnova++ }) { Icon(Icons.Filled.Refresh, "Obnovit") }
                 RazeniNas { dialog = "nova" }
-            } else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vysledek?.seznam?.let { vybrane.addAll(it) } }) {
-                IconButton(onClick = {
+            } else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vysledek?.seznam?.let { vybrane.addAll(it) } }) {}
+                val d = o.dir
+                if (vybrane.isEmpty() && d != null && d != "/") {
+                    val zaklad = o.domov?.takeIf { it != "/" && (d == it || d.startsWith("$it/")) }?.trimEnd('/')
+                    val zbytek = d.removePrefix(zaklad.orEmpty()).split('/').filter { it.isNotEmpty() }
+                    Drobky(listOf(o.p.nazev to { o.dir = zaklad ?: "/" }) + zbytek.indices.map { i ->
+                        zbytek[i] to { o.dir = zaklad.orEmpty() + "/" + zbytek.take(i + 1).joinToString("/") }
+                    })
+                }
+            }
+        },
+        bottomBar = {
+            if (vybrane.isNotEmpty()) SpodniAkce(listOf(
+                Akce(Icons.Filled.Download, "Stáhnout") {
                     val sez = vybrane.toList()
                     scope.launch {
                         val cil = File(Uloziste.stazene(), "NAS").apply { mkdirs() }
@@ -246,28 +282,23 @@ fun NasObr(o: Obr.Nas) {
                         if (nove != null) zprava(ctx, "Staženo do Stažené/NAS")
                         hotovo()
                     }
-                }) { Icon(Icons.Filled.Download, "Stáhnout") }
-                IconButton(onClick = {
-                    Schranka.nastav(vybrane.map { Polozka.Vzd(o.p.id, it.cesta, it.slozka) }, false)
-                    zprava(ctx, "Zkopírováno – otevři cílovou složku v telefonu a dej Vložit sem")
-                    hotovo()
-                }) { Icon(Icons.Filled.ContentCopy, "Kopírovat") }
-                IconButton(onClick = {
-                    Schranka.nastav(vybrane.map { Polozka.Vzd(o.p.id, it.cesta, it.slozka) }, true)
-                    zprava(ctx, "Vyjmuto – otevři cílovou složku a dej Vložit sem")
-                    hotovo()
-                }) { Icon(Icons.Filled.ContentCut, "Vyjmout") }
-                if (vybrane.size == 1 && vybrane[0].slozka) IconButton(onClick = {
+                },
+                Akce(Icons.Filled.ContentCopy, "Kopírovat") {
+                    Schranka.nastav(vybrane.map { Polozka.Vzd(o.p.id, it.cesta, it.slozka) }, false); hotovo()
+                },
+                Akce(Icons.Filled.ContentCut, "Přesunout") {
+                    Schranka.nastav(vybrane.map { Polozka.Vzd(o.p.id, it.cesta, it.slozka) }, true); hotovo()
+                },
+                Akce(Icons.Filled.Delete, "Smazat") { dialog = "smazat" },
+            ), if (vybrane.size != 1) null else { zavri ->
+                DropdownMenuItem(text = { Text("Přejmenovat") }, onClick = { zavri(); dialog = "prejmenovat" })
+                if (vybrane.firstOrNull()?.slozka == true) DropdownMenuItem(text = { Text("Zamknout složku") }, onClick = {
+                    zavri()
                     val m = Misto.Vzd(o.p, vybrane[0].cesta)
                     vybrane.clear()
                     Nav.jdi(Obr.Zamek(m))
-                }) { Icon(Icons.Filled.Lock, "Zamknout složku") }
-                IconButton(onClick = { dialog = "smazat" }) { Icon(Icons.Filled.Delete, "Smazat") }
-                if (vybrane.size == 1) IconButton(onClick = { dialog = "prejmenovat" }) { Icon(Icons.Filled.Edit, "Přejmenovat") }
-            }
-        },
-        bottomBar = {
-            SchrankaLista {
+                })
+            }) else SchrankaLista {
                 val d = o.dir ?: return@SchrankaLista
                 scope.launch { vlozitNaNas(ctx, o.p, d); obnova++ }
             }
@@ -345,10 +376,7 @@ private fun RazeniNas(novaSlozka: () -> Unit) {
                 text = { Text("Nová složka") }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
                 onClick = { menu = false; novaSlozka() }
             )
-            DropdownMenuItem(
-                text = { Text(if (Nastaveni.skryte) "Skrýt skryté soubory" else "Zobrazit skryté soubory") },
-                onClick = { menu = false; Nastaveni.skryte = !Nastaveni.skryte }
-            )
+            PolozkyRazeni { menu = false }
         }
     }
 }

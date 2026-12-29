@@ -56,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import cz.sperlich.soubory.Druh
-import cz.sperlich.soubory.Kos
 import cz.sperlich.soubory.Nav
 import cz.sperlich.soubory.Obr
 import cz.sperlich.soubory.Trezor
@@ -122,7 +121,6 @@ private fun HorniPruh(titulek: String, podtitul: String, akce: @Composable () ->
 @Composable
 fun ProhlizecObr(o: Obr.Prohlizec) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     if (o.soubory.isEmpty()) { LaunchedEffect(Unit) { Nav.zpet() }; return }
     val stav = rememberPagerState(initialPage = o.start.coerceIn(0, o.soubory.size - 1)) { o.soubory.size }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -147,12 +145,10 @@ fun ProhlizecObr(o: Obr.Prohlizec) {
             IconButton(onClick = { otevrit(ctx, f, vyber = true) }) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, "Otevřít v…", tint = Color.White)
             }
-            IconButton(onClick = {
-                scope.launch {
-                    sPrubehem(ctx, "Přesouvám do koše…") { Kos.vyhodit(ctx, listOf(f)) }
-                    Nav.zpet()
-                }
-            }) { Icon(Icons.Filled.Delete, "Smazat", tint = Color.White) }
+            // Dočasná kopie z NAS nebo ze zámku: smazáním by originál nezmizel, tlačítko by mátlo.
+            if (!f.path.startsWith(ctx.cacheDir.path)) IconButton(onClick = { Nav.zpet(); doKose(ctx, listOf(f)) }) {
+                Icon(Icons.Filled.Delete, "Smazat", tint = Color.White)
+            }
         }
     }
 }

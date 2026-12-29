@@ -55,6 +55,7 @@ fun chybaText(e: Throwable): String {
     val m = e.message ?: e.javaClass.simpleName
     return when {
         m.contains("Auth fail", true) || m.contains("Auth cancel", true) -> "Špatné jméno nebo heslo k NAS"
+        e is NeznamyServer -> m
         m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->
             "Server se hlásí jiným klíčem než dřív, může to být podvrh. Pokud jsi NAS přeinstaloval, dej v úpravě připojení „Zapomenout klíč serveru“."
         m.contains("UnknownHost", true) || e is java.net.UnknownHostException -> "Server nenalezen – zkontroluj adresu"
@@ -71,6 +72,9 @@ sealed class Polozka {
     data class Lok(val f: File) : Polozka() {
         override val jmeno get() = f.name
     }
+
+    /** Soubor poslaný z jiné aplikace přes Sdílet. */
+    data class Uri(val uri: android.net.Uri, override val jmeno: String, val delka: Long) : Polozka()
 
     data class Vzd(val pripojeniId: String, val cesta: String, val slozka: Boolean) : Polozka() {
         override val jmeno get() = cesta.trimEnd('/').substringAfterLast('/')
@@ -110,7 +114,7 @@ object Soubory {
     fun velikostStromu(f: File): Long =
         if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length()
 
-    fun kopirovat(ctx: Context, zdroje: List<File>, cil: File, presun: Boolean) {
+    fun kopirovat(ctx: Context, zdroje: List<File>, cil: File, presun: Boolean, kolize: Kolize = Kolize.OBA) {
         val celkem = zdroje.sumOf { velikostStromu(it) }.coerceAtLeast(1)
         var hotovo = 0L
         val zmenene = ArrayList<File>()
@@ -120,7 +124,17 @@ object Soubory {
                 throw IOException("Složku nejde kopírovat do sebe sama")
             }
             if (presun && z.parentFile?.absolutePath == cil.absolutePath) continue
-            val c = volneJmeno(cil, z.name)
+            var c = File(cil, z.name)
+            if (c.exists() && c.absolutePath != z.absolutePath) when (kolize) {
+                Kolize.OBA -> {}
+                Kolize.PRESKOCIT -> { hotovo += velikostStromu(z); continue }
+                // Přepsaný soubor se neztratí, čeká v koši.
+                Kolize.NAHRADIT -> {
+                    if (z.absolutePath.startsWith(c.absolutePath + "/")) throw IOException("„${z.name}“ leží uvnitř toho, co by se nahradilo")
+                    Kos.vyhodit(ctx, listOf(c), prubeh = false)
+                }
+            }
+            if (c.exists()) c = volneJmeno(cil, z.name)
             if (presun && cilSvazek != null && Uloziste.svazekPro(ctx, z)?.cesta == cilSvazek && z.renameTo(c)) {
                 hotovo += velikostStromu(c)
                 Prubeh.krok(hotovo, celkem)
@@ -128,22 +142,27 @@ object Soubory {
                 continue
             }
             try {
-                kopirujStrom(z, c) { n -> hotovo += n; Prubeh.krok(hotovo, celkem) }
+                kopirujStrom(z, c, overit = presun) { n -> hotovo += n; Prubeh.krok(hotovo, celkem) }
             } catch (e: Exception) {
                 c.deleteRecursively()
                 throw e
             }
-            if (presun) { z.deleteRecursively(); zmenene += z }
+            if (presun) {
+                if (!z.deleteRecursively()) throw IOException("${z.name} je zkopírovaný, ale originál nešel celý smazat")
+                zmenene += z
+            }
             zmenene += c
         }
         ohlasit(ctx, zmenene)
     }
 
-    private fun kopirujStrom(z: File, c: File, pricti: (Long) -> Unit) {
+    /** overit = přečíst kopii zpátky a porovnat; dělá se před smazáním originálu při přesunu na jiné úložiště. */
+    private fun kopirujStrom(z: File, c: File, overit: Boolean, pricti: (Long) -> Unit) {
         if (z.isDirectory) {
             if (!c.mkdirs() && !c.isDirectory) throw IOException("Nelze vytvořit složku ${c.name}")
-            z.listFiles()?.forEach { kopirujStrom(it, File(c, it.name), pricti) }
+            (z.listFiles() ?: throw IOException("Složku ${z.name} nejde přečíst")).forEach { kopirujStrom(it, File(c, it.name), overit, pricti) }
         } else {
+            val md = if (overit) java.security.MessageDigest.getInstance("SHA-256") else null
             z.inputStream().use { i ->
                 c.outputStream().use { o ->
                     val buf = ByteArray(256 * 1024)
@@ -151,14 +170,45 @@ object Soubory {
                         val n = i.read(buf)
                         if (n < 0) break
                         o.write(buf, 0, n)
+                        md?.update(buf, 0, n)
                         pricti(n.toLong())
                     }
                     o.fd.sync()
                 }
             }
             if (c.length() != z.length()) throw IOException("${z.name} se nezkopíroval celý")
+            if (md != null && hex(md.digest()) != otiskSouboru(c) { pricti(0) }) throw IOException("Kontrola kopie ${z.name} neprošla")
             c.setLastModified(z.lastModified())
         }
+    }
+
+    fun ulozSdilene(ctx: Context, sez: List<Polozka.Uri>, cil: File) {
+        val celkem = sez.sumOf { it.delka.coerceAtLeast(0) }
+        var hotovo = 0L
+        val nove = ArrayList<File>()
+        for (p in sez) {
+            val c = volneJmeno(cil, bezpecneSdileneJmeno(p.jmeno))
+            try {
+                (ctx.contentResolver.openInputStream(p.uri) ?: throw IOException("${p.jmeno} už nejde otevřít, sdílej ho znovu")).use { i ->
+                    java.io.FileOutputStream(c).use { o ->
+                        val buf = ByteArray(128 * 1024)
+                        while (true) {
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            o.write(buf, 0, n)
+                            hotovo += n
+                            Prubeh.krok(hotovo, celkem)
+                        }
+                        o.fd.sync()
+                    }
+                }
+            } catch (e: Exception) {
+                c.delete()
+                throw e
+            }
+            nove += c
+        }
+        ohlasit(ctx, nove)
     }
 
     private fun likeEscape(s: String) = s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -186,6 +236,9 @@ object Soubory {
     }
 }
 
+/** Co s cílem, který už existuje. */
+enum class Kolize { OBA, PRESKOCIT, NAHRADIT }
+
 data class VKosi(
     val id: String, val jmeno: String, val puvodni: String, val smazano: Long,
     val velikost: Long, val slozka: Boolean, val kos: File
@@ -210,38 +263,51 @@ object Kos {
 
     private fun nacti(kos: File): JSONArray {
         val f = File(kos, "index.json")
-        return if (f.exists()) runCatching { JSONArray(f.readText()) }.getOrDefault(JSONArray()) else JSONArray()
+        if (!f.exists()) return JSONArray()
+        return runCatching { JSONArray(f.readText()) }.getOrElse {
+            // Poškozený seznam si necháme; soubory bez záznamu se v koši ukážou i tak.
+            f.renameTo(File(kos, "index-poskozeny-${System.currentTimeMillis()}.json"))
+            JSONArray()
+        }
     }
 
     private fun uloz(kos: File, a: JSONArray) {
         val tmp = File(kos, "index.json.tmp")
-        tmp.writeText(a.toString())
-        tmp.renameTo(File(kos, "index.json"))
+        java.io.FileOutputStream(tmp).use { it.write(a.toString().toByteArray()); it.fd.sync() }
+        if (!tmp.renameTo(File(kos, "index.json"))) throw IOException("Seznam koše nejde uložit")
     }
 
-    fun vyhodit(ctx: Context, soubory: List<File>) {
+    /** Přesune do koše a vrátí záznamy, aby šlo mazání vzít zpět. Natrvalo tahle funkce nikdy nic nesmaže. */
+    fun vyhodit(ctx: Context, soubory: List<File>, prubeh: Boolean = true): List<VKosi> {
         val zmenene = ArrayList<File>()
+        val vysl = ArrayList<VKosi>()
         synchronized(zamek) {
             for ((i, f) in soubory.withIndex()) {
-                Prubeh.krok(i.toLong(), soubory.size.toLong())
-                val kos = kosPro(ctx, f)
-                if (kos == null || f.absolutePath.startsWith(kos.absolutePath)) {
-                    f.deleteRecursively(); zmenene += f; continue
-                }
+                if (prubeh) Prubeh.krok(i.toLong(), soubory.size.toLong())
+                val kos = kosPro(ctx, f) ?: throw IOException("${f.name} neleží na úložišti s košem, nemažu ho")
+                if ((f.absolutePath + "/").startsWith(kos.absolutePath + "/")) throw IOException("Tohle už v koši je")
+                if (kos.absolutePath.startsWith(f.absolutePath + "/")) throw IOException("Celé úložiště do koše dát nejde")
                 val id = UUID.randomUUID().toString()
                 val vel = Soubory.velikostStromu(f)
                 val slozka = f.isDirectory
-                if (!f.renameTo(File(kos, id))) throw IOException("Nepodařilo se přesunout ${f.name} do koše")
+                val p = VKosi(id, f.name, f.absolutePath, System.currentTimeMillis(), vel, slozka, kos)
+                // Nejdřív záznam, pak přesun: po výpadku by jinak zůstal soubor beze jména.
                 val a = nacti(kos)
                 a.put(
-                    JSONObject().put("id", id).put("jmeno", f.name).put("puvodni", f.absolutePath)
-                        .put("smazano", System.currentTimeMillis()).put("velikost", vel).put("slozka", slozka)
+                    JSONObject().put("id", id).put("jmeno", p.jmeno).put("puvodni", p.puvodni)
+                        .put("smazano", p.smazano).put("velikost", vel).put("slozka", slozka)
                 )
                 uloz(kos, a)
+                if (!f.renameTo(p.soubor)) {
+                    odebratZaznam(p)
+                    throw IOException("Nepodařilo se přesunout ${f.name} do koše")
+                }
                 zmenene += f
+                vysl += p
             }
         }
         Soubory.ohlasit(ctx, zmenene)
+        return vysl
     }
 
     fun seznam(ctx: Context): List<VKosi> {
@@ -257,6 +323,13 @@ object Kos {
                     o.optLong("velikost"), o.optBoolean("slozka"), kos
                 )
                 if (p.soubor.exists()) out += p
+            }
+            val zname = out.mapTo(HashSet()) { it.id }
+            kos.listFiles()?.filter { !it.name.startsWith("index") && it.name != ".nomedia" && it.name !in zname }?.forEach {
+                out += VKosi(
+                    it.name, "Bez názvu ${it.name.take(8)}", File(Uloziste.stazene(), "Z koše/${it.name}").absolutePath,
+                    it.lastModified(), Soubory.velikostStromu(it), it.isDirectory, kos
+                )
             }
         }
         return out.sortedByDescending { it.smazano }
@@ -290,7 +363,7 @@ object Kos {
         synchronized(zamek) {
             for ((i, p) in polozky.withIndex()) {
                 Prubeh.krok(i.toLong(), polozky.size.toLong())
-                p.soubor.deleteRecursively()
+                if (!p.soubor.deleteRecursively()) throw IOException("${p.jmeno} nejde celé smazat")
                 odebratZaznam(p)
             }
         }
@@ -298,13 +371,14 @@ object Kos {
 }
 
 /** Vloží obsah schránky do místní složky (z telefonu i z NAS). */
-suspend fun vlozitDo(ctx: Context, cil: File): Boolean {
+suspend fun vlozitDo(ctx: Context, cil: File, kolize: Kolize = Kolize.OBA): Boolean {
     val pol = Schranka.polozky
     val presun = Schranka.vyjmout
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
     val ok = sPrubehem(ctx, if (presun) "Přesouvám…" else "Kopíruji…") {
-        if (lok.isNotEmpty()) Soubory.kopirovat(ctx, lok, cil, presun)
+        if (lok.isNotEmpty()) Soubory.kopirovat(ctx, lok, cil, presun, kolize)
+        pol.filterIsInstance<Polozka.Uri>().takeIf { it.isNotEmpty() }?.let { Soubory.ulozSdilene(ctx, it, cil) }
         vzd.groupBy { it.pripojeniId }.forEach { (id, seznam) ->
             val p = PripojeniUloziste.najdi(id) ?: throw IOException("Připojení k NAS už neexistuje")
             Prubeh.text = "Stahuji z NAS…"
@@ -314,7 +388,7 @@ suspend fun vlozitDo(ctx: Context, cil: File): Boolean {
         }
         true
     }
-    if (ok == true && presun) Schranka.vycistit()
+    if (ok == true && (presun || pol.any { it is Polozka.Uri })) Schranka.vycistit()
     return ok == true
 }
 
@@ -324,18 +398,21 @@ suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String): Boolean {
     val presun = Schranka.vyjmout
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
-    if (vzd.any { it.pripojeniId != p.id }) {
-        zprava(ctx, "Přenos mezi dvěma různými NAS zatím neumím"); return false
-    }
-    if (vzd.isNotEmpty() && !presun) {
-        zprava(ctx, "Kopírovat v rámci NAS zatím neumím – použij Vyjmout (přesun)"); return false
+    if (pol.any { it is Polozka.Uri }) {
+        zprava(ctx, "Sdílený soubor nejdřív ulož do telefonu, odtud ho pošleš na NAS"); return false
     }
     val ok = sPrubehem(ctx, if (presun) "Přesouvám na NAS…" else "Nahrávám na NAS…") {
         if (lok.isNotEmpty()) {
             Nas.nahrat(ctx, p, lok, cilCesta)
             if (presun) Kos.vyhodit(ctx, lok)
         }
-        if (vzd.isNotEmpty()) Nas.presunout(ctx, p, vzd.map { it.cesta }, cilCesta)
+        vzd.groupBy { it.pripojeniId }.forEach { (id, sez) ->
+            if (id == p.id && presun) Nas.presunout(ctx, p, sez.map { it.cesta }, cilCesta)
+            else Nas.kopirovatVzdalene(
+                ctx, PripojeniUloziste.najdi(id) ?: throw IOException("Připojení k NAS už neexistuje"),
+                sez.map { it.cesta to it.slozka }, p, cilCesta, presun
+            )
+        }
         true
     }
     if (ok == true && presun) Schranka.vycistit()

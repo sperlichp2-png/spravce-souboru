@@ -60,7 +60,8 @@ class Zdroj(
 )
 
 object Trezor {
-    private const val ITERACE = 150_000
+    /** Doporučení OWASP pro PBKDF2-HMAC-SHA256. */
+    private const val ITERACE = 600_000
     private const val BIO = "trezor_otisk"
 
     /** Trezor je na úložišti telefonu (ne v datech aplikace), takže přežije přeinstalaci
@@ -86,7 +87,15 @@ object Trezor {
     private val cache = LruCache<String, Bitmap>(300)
     private val zamek = Any()
 
-    fun existuje() = klicSoubor.exists()
+    private val klicKopie get() = File(slozka, "klic-2.json")
+
+    /** I data bez klíče znamenají, že trezor existuje: nový by se přes ně nesměl založit. */
+    fun existuje() = klicSoubor.exists() || klicKopie.exists() || data.list()?.isNotEmpty() == true
+
+    // Zpomalí zkoušení kódu přímo v telefonu.
+    private var spatne = 0
+    private var cekatDo = 0L
+    fun cekatSekund(): Int = ((cekatDo - android.os.SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
 
     private fun pinKlic(pin: String, salt: ByteArray, iter: Int): SecretKey {
         val f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -108,13 +117,17 @@ object Trezor {
         val zabaleny = c.doFinal(master)
         val o = JSONObject().put("verze", 1).put("salt", b64(salt)).put("iter", ITERACE)
             .put("iv", b64(iv)).put("klic", b64(zabaleny))
-        val tmp = File(slozka, "klic.json.tmp")
-        zapisNaDisk(tmp, o.toString().toByteArray())
-        if (!tmp.renameTo(klicSoubor)) throw IOException("Nepodařilo se uložit klíč trezoru")
+        // Dvě kopie za sebou: jedna platná na disku je v každém okamžiku.
+        for (cil in listOf(klicKopie, klicSoubor)) {
+            val tmp = File(slozka, cil.name + ".tmp")
+            zapisNaDisk(tmp, o.toString().toByteArray())
+            if (!tmp.renameTo(cil)) throw IOException("Nepodařilo se uložit klíč trezoru")
+        }
     }
 
     fun zalozit(ctx: Context, pin: String) {
         synchronized(zamek) {
+            if (existuje()) throw IOException("Trezor už v telefonu je")
             data.mkdirs()
             nahledy.mkdirs()
             File(slozka, ".nomedia").createNewFile()
@@ -129,20 +142,24 @@ object Trezor {
     }
 
     fun odemknoutPinem(pin: String): Boolean {
-        val o = JSONObject(klicSoubor.readText())
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(
-            Cipher.DECRYPT_MODE,
-            pinKlic(pin, zB64(o.getString("salt")), o.getInt("iter")),
-            GCMParameterSpec(128, zB64(o.getString("iv")))
-        )
-        val master = try {
-            c.doFinal(zB64(o.getString("klic")))
-        } catch (e: AEADBadTagException) {
-            return false
+        if (cekatSekund() > 0) return false
+        val klice = listOf(klicSoubor, klicKopie).mapNotNull { f -> runCatching { JSONObject(f.readText()).also { it.getString("klic") } }.getOrNull() }
+        if (klice.isEmpty()) throw IOException("Klíč trezoru chybí nebo je poškozený. Nic nezakládej ani nemaž, obnov složku .TrezorSpravce ze zálohy.")
+        for (o in klice) {
+            val iter = o.getInt("iter")
+            if (iter !in 100_000..5_000_000) continue
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, pinKlic(pin, zB64(o.getString("salt")), iter), GCMParameterSpec(128, zB64(o.getString("iv"))))
+            val master = try { c.doFinal(zB64(o.getString("klic"))) } catch (e: AEADBadTagException) { continue }
+            spatne = 0
+            nastav(master)
+            // Starší trezor: přidat druhou kopii klíče a zesílit odvození na dnešní doporučení.
+            if (iter < ITERACE || klice.size < 2) runCatching { synchronized(zamek) { ulozKlic(pin, master) } }
+            return true
         }
-        nastav(master)
-        return true
+        spatne++
+        if (spatne >= 5) cekatDo = android.os.SystemClock.elapsedRealtime() + (30_000L shl (spatne - 5).coerceAtMost(5))
+        return false
     }
 
     fun zmenitPin(novy: String) {
@@ -175,7 +192,9 @@ object Trezor {
     private fun nactiIndex(): List<VTrezoru> {
         val k = klic ?: return emptyList()
         if (!indexSoubor.exists()) return emptyList()
-        val a = JSONArray(String(Krypto.desifrovatBajty(indexSoubor.readBytes(), k)))
+        val zal = File(slozka, "index.zal")
+        val a = runCatching { JSONArray(String(Krypto.desifrovatBajty(indexSoubor.readBytes(), k))) }
+            .getOrElse { e -> runCatching { JSONArray(String(Krypto.desifrovatBajty(zal.readBytes(), k))) }.getOrElse { throw e } }
         return (0 until a.length()).map {
             val o = a.getJSONObject(it)
             VTrezoru(
@@ -196,6 +215,8 @@ object Trezor {
         }
         val tmp = File(slozka, "index.bin.tmp")
         zapisNaDisk(tmp, Krypto.zasifrovatBajty(a.toString().toByteArray(), k))
+        // Předchozí seznam zůstane jako záloha.
+        if (indexSoubor.exists()) runCatching { zapisNaDisk(File(slozka, "index.zal"), indexSoubor.readBytes()) }
         if (!tmp.renameTo(indexSoubor)) throw IOException("Nepodařilo se uložit seznam trezoru")
     }
 

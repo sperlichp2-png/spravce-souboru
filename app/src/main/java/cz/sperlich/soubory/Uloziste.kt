@@ -74,7 +74,23 @@ object Uloziste {
         return vysledek
     }
 
-    fun posledniFotky(ctx: Context) = media(ctx, "media_type IN (1,3)", null, 2000)
+    fun posledniFotky(ctx: Context, limit: Int = 2000) = media(ctx, "media_type IN (1,3)", null, limit)
+
+    /** Kolik místa v hlavním úložišti zabírají jednotlivé druhy souborů. */
+    fun rozdeleni(ctx: Context): List<Pair<Druh, Long>> {
+        val m = LinkedHashMap<Druh, Long>()
+        listOf(Druh.OBRAZEK, Druh.VIDEO, Druh.AUDIO, Druh.DOKUMENT).forEach { m[it] = 0L }
+        ctx.contentResolver.query(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            arrayOf("media_type", MediaStore.MediaColumns.SIZE), null, null, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val d = when (c.getInt(0)) { 1 -> Druh.OBRAZEK; 2 -> Druh.AUDIO; 3 -> Druh.VIDEO; 6 -> Druh.DOKUMENT; else -> continue }
+                m[d] = m.getValue(d) + c.getLong(1)
+            }
+        }
+        return m.toList()
+    }
     fun obrazky(ctx: Context) = media(ctx, "media_type = 1", null)
     fun videa(ctx: Context) = media(ctx, "media_type = 3", null)
     fun audio(ctx: Context) = media(ctx, "media_type = 2", null)

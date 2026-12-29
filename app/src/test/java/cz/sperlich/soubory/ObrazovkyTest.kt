@@ -1,0 +1,159 @@
+package cz.sperlich.soubory
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Surface
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import cz.sperlich.soubory.ui.DomuData
+import cz.sperlich.soubory.ui.DomuObsah
+import cz.sperlich.soubory.ui.Tema
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Projde hlavní obrazovky se skutečnými soubory a uloží snímky do app/build/snimky. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "cs-w411dp-h891dp-xhdpi")
+class ObrazovkyTest {
+    @get:Rule val c = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val tmp = TemporaryFolder()
+    private lateinit var d: File
+
+    @Before fun priprav() {
+        Nav.zasobnik.clear(); Nav.zasobnik.add(Obr.Domu); Schranka.vycistit()
+        Nastaveni.vzhled = Vzhled.SVETLY; Nastaveni.mrizka = false; Nastaveni.razeni = Razeni.NAZEV; Nastaveni.skryte = false
+        d = tmp.newFolder("Úložiště")
+        listOf("Dokumenty/Smlouvy", "Dovolená 2026", "Hudba", "Tajné/_ZAMEK").forEach { File(d, it).mkdirs() }
+        File(d, "Dovolená 2026/kopie faktury.pdf").writeBytes(ByteArray(90_000) { (it % 200).toByte() })
+        File(d, "Faktura leden.pdf").writeBytes(ByteArray(90_000) { (it % 200).toByte() })
+        File(d, "Poznámky.txt").writeText("Nákup:\n- mléko\n- chleba")
+        File(d, "Foto 2.jpg").writeBytes(obrazek(Color.rgb(200, 120, 60))); File(d, "Foto 10.jpg").writeBytes(obrazek(Color.rgb(60, 140, 160)))
+        File(d, "Prázdniny.mp4").writeBytes(ByteArray(300_000)); File(d, "zaloha.apk").writeBytes(ByteArray(40_000) { 7 })
+        Archiv.zabal(listOf(File(d, "Dovolená 2026"), File(d, "Poznámky.txt")), d, "Archiv.zip") { _, _ -> }
+    }
+
+    private fun obrazek(barva: Int): ByteArray {
+        val b = Bitmap.createBitmap(300, 220, Bitmap.Config.ARGB_8888); Canvas(b).drawColor(barva)
+        return java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
+
+    private fun snimek(jmeno: String) {
+        c.waitForIdle()
+        val v = c.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        c.runOnUiThread { v.draw(Canvas(b)) }
+        val f = File("build/snimky").apply { mkdirs() }
+        File(f, "$jmeno.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun ukaz(o: Obr) {
+        Nav.jdi(o)
+        c.setContent { Tema { Surface { Hlavni() } } }
+    }
+
+    private fun cekej(text: String) = c.waitUntil(15_000) { c.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun domu() = DomuData(
+        listOf(Svazek("Hlavní úložiště", d, 256_000_000_000, 91_000_000_000, false), Svazek("SD karta", File(d, "Hudba"), 128_000_000_000, 80_000_000_000, true)),
+        listOf(Druh.OBRAZEK to 38_000_000_000, Druh.VIDEO to 61_000_000_000, Druh.AUDIO to 6_000_000_000, Druh.DOKUMENT to 2_500_000_000),
+        listOf(File(d, "Foto 2.jpg"), File(d, "Foto 10.jpg")), 1_200_000_000
+    )
+
+    @Test fun domovska() {
+        c.setContent { Tema { Surface { DomuObsah(domu()) } } }
+        cekej("volných"); c.onNodeWithText("Trezor").assertExists(); snimek("01-domu")
+    }
+
+    @Test fun domovskaTmava() {
+        Nastaveni.vzhled = Vzhled.TMAVY
+        c.setContent { Tema { Surface { DomuObsah(domu()) } } }
+        cekej("volných"); snimek("02-domu-tmavy")
+    }
+
+    @Test fun slozkaVyberASchranka() {
+        val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o)
+        cekej("Faktura leden"); snimek("03-slozka")
+        c.onNodeWithText("Dokumenty").performClick(); cekej("Smlouvy"); snimek("04-podslozka")
+        c.onNodeWithText("Hlavní úložiště").performClick(); cekej("Faktura leden")
+        c.onNodeWithText("Dokumenty").performTouchInput { longClick() }
+        c.onNodeWithText("Hudba").performTouchInput { longClick() }
+        c.waitForIdle(); assertEquals(3, o.vybrane.size); snimek("05-vyber")
+        c.onNodeWithContentDescription("Zrušit výběr").performClick()
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }
+        c.onNodeWithText("Kopírovat").performClick()
+        c.onNodeWithText("Hudba").performClick(); cekej("Prázdná složka")
+        c.onNodeWithText("Vložit sem").performClick()
+        c.waitUntil(15_000) { File(d, "Hudba/Poznámky.txt").exists() }
+        assertTrue(File(d, "Poznámky.txt").exists())
+    }
+
+    @Test fun mrizkaTmava() {
+        Nastaveni.vzhled = Vzhled.TMAVY; Nastaveni.mrizka = true
+        ukaz(Obr.Slozka(d, "Hlavní úložiště")); cekej("Faktura"); snimek("06-mrizka")
+    }
+
+    @Test fun hledani() {
+        ukaz(Obr.Hledani(d, "Hlavní úložiště"))
+        c.onNode(hasSetTextAction()).performTextInput("FAKTUR")
+        cekej("Nalezeno: 2"); c.onNodeWithText("kopie faktury.pdf").assertIsDisplayed(); snimek("07-hledani")
+    }
+
+    @Test fun rozbor() {
+        val o = Obr.Rozbor(d); ukaz(o); cekej("Dovolená 2026"); snimek("08-rozbor")
+        c.onNodeWithText("Duplicity").performClick(); cekej("Vybrat kopie navíc")
+        c.onNodeWithText("Vybrat kopie navíc").performClick(); c.waitForIdle()
+        assertEquals(1, o.vybrane.size); snimek("09-duplicity")
+    }
+
+    @Test fun archiv() {
+        ukaz(Obr.Archiv(File(d, "Archiv.zip"))); cekej("Rozbalit do složky"); snimek("10-archiv")
+        c.onNodeWithText("Rozbalit do složky").performClick()
+        c.waitUntil(15_000) { File(d, "Archiv/Poznámky.txt").exists() }
+    }
+
+    @Test fun editor() {
+        ukaz(Obr.Editor(File(d, "Poznámky.txt"))); cekej("mléko")
+        c.onNode(hasSetTextAction()).performTextInput("Pondělí\n"); cekej("Neuloženo"); snimek("11-editor")
+        c.onNodeWithContentDescription("Uložit").performClick()
+        c.waitUntil(15_000) { File(d, "Poznámky.txt").readText().contains("Pondělí") }
+    }
+
+    @Test @Config(qualifiers = "cs-w891dp-h411dp-xhdpi") fun dvaPanely() {
+        ukaz(Obr.DvaPanely(Obr.Slozka(d, "Hlavní úložiště"), Obr.Slozka(d, "Hlavní úložiště", File(d, "Dovolená 2026"))))
+        cekej("kopie faktury"); snimek("12-dva-panely")
+    }
+
+    @Test fun dvaPanelyNaVysku() {
+        ukaz(Obr.DvaPanely(Obr.Slozka(d, "Hlavní úložiště"), Obr.Slozka(d, "Hlavní úložiště", File(d, "Hudba"))))
+        cekej("Vpravo: Hudba"); snimek("13-panely-na-vysku")
+    }
+
+    @Test fun nastaveni() {
+        ukaz(Obr.Moznosti); cekej("Barvy podle tapety"); snimek("14-nastaveni")
+        c.onNodeWithText("Tmavý").performClick(); c.waitForIdle(); assertEquals(Vzhled.TMAVY, Nastaveni.vzhled)
+    }
+
+    @Test fun nasATrezor() {
+        ukaz(Obr.NasSeznam); cekej("Zatím žádné připojení"); snimek("15-nas")
+    }
+}

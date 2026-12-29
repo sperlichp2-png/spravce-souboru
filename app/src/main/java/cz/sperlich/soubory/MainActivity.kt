@@ -11,7 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -28,15 +34,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,8 +52,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cz.sperlich.soubory.ui.AplikaceObr
+import cz.sperlich.soubory.ui.ArchivObr
 import cz.sperlich.soubory.ui.DomuObr
+import cz.sperlich.soubory.ui.DvaPanelyObr
+import cz.sperlich.soubory.ui.EditorObr
+import cz.sperlich.soubory.ui.FiltrHledani
+import cz.sperlich.soubory.ui.HledaniObr
 import cz.sperlich.soubory.ui.KosObr
+import cz.sperlich.soubory.ui.MoznostiObr
+import cz.sperlich.soubory.ui.RozborObr
+import cz.sperlich.soubory.ui.Tema
+import cz.sperlich.soubory.ui.jeTmavy
 import cz.sperlich.soubory.ui.MediaDruh
 import cz.sperlich.soubory.ui.MediaObr
 import cz.sperlich.soubory.ui.NasObr
@@ -59,6 +75,9 @@ import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
 import cz.sperlich.soubory.ui.ZamekObr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Obrazovky aplikace. Stav, který má přežít návrat zpět, si drží přímo instance. */
@@ -68,6 +87,9 @@ sealed class Obr {
     class Slozka(val koren: File, val nazev: String, start: File = koren) : Obr() {
         var dir by mutableStateOf(start)
         var posledniDir: File? = null
+        /** Kde byl seznam posunutý, když se z něj odešlo hlouběji. */
+        val posledni = HashMap<String, Int>()
+        val stavMrizky = LazyGridState()
         val vybrane = mutableStateListOf<File>()
         val stav = LazyListState()
     }
@@ -82,6 +104,27 @@ sealed class Obr {
         val stav = LazyListState()
     }
 
+    class DvaPanely(val levy: Slozka, val pravy: Slozka) : Obr() { var aktivni by mutableIntStateOf(0) }
+
+    class Hledani(val koren: File, val nazev: String) : Obr() {
+        var text by mutableStateOf("")
+        var filtr by mutableStateOf(FiltrHledani.VSE)
+        var velke by mutableStateOf(false)
+        var nove by mutableStateOf(false)
+        var nalezy: List<File>? = null
+        val vybrane = mutableStateListOf<File>()
+        val stav = LazyListState()
+    }
+
+    class Rozbor(val koren: File) : Obr() {
+        var zalozka by mutableIntStateOf(0)
+        var dir by mutableStateOf(koren)
+        val vybrane = mutableStateListOf<File>()
+    }
+
+    class Archiv(val f: File) : Obr()
+    class Editor(val f: File) : Obr() { var rozepsano: String? = null }
+    data object Moznosti : Obr()
     data object Aplikace : Obr()
     data object Kos : Obr()
     data object Trezor : Obr()
@@ -120,8 +163,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Trezor.vycistitDocasne(this)
+        if (savedInstanceState == null) prijmiSdilene(intent)
         setContent {
             Tema {
+                val tmavy = jeTmavy()
+                val okno = window
+                LaunchedEffect(tmavy) {
+                    androidx.core.view.WindowCompat.getInsetsController(okno, okno.decorView).apply {
+                        isAppearanceLightStatusBars = !tmavy
+                        isAppearanceLightNavigationBars = !tmavy
+                    }
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (pristup) Hlavni() else Povoleni()
                 }
@@ -129,10 +181,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        prijmiSdilene(intent)
+    }
+
+    /** Soubory poslané přes Sdílet se připraví do schránky a uživatel vybere, kam je uložit. */
+    private fun prijmiSdilene(i: Intent?) {
+        val uris = when (i?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        // Jen cizí content://. Přes file:// nebo vlastní adresu by nám jiná aplikace mohla podstrčit naše soukromé soubory.
+        }.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }.take(500)
+        if (uris.isEmpty()) { zprava(this, "Tady není žádný soubor k uložení"); return }
+        AppScope.launch {
+            val pol = withContext(Dispatchers.IO) {
+                uris.map { u -> runCatching { Trezor.zdrojZUri(this@MainActivity, u).let { Polozka.Uri(u, it.jmeno, it.delka) } }.getOrElse { Polozka.Uri(u, "soubor", -1) } }
+            }
+            Schranka.nastav(pol, false)
+            val sv = withContext(Dispatchers.IO) { Uloziste.svazky(this@MainActivity) }.firstOrNull { !it.vymenny } ?: return@launch
+            Nav.jdi(Obr.Slozka(sv.cesta, sv.nazev))
+            zprava(this@MainActivity, "Otevři složku a dej Vložit sem")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         casovac.removeCallbacks(zamkniPoCase)
         pristup = Environment.isExternalStorageManager()
+        Zmeny.nahlas()
         // Vracíme se z jiné aplikace, kde byl otevřený soubor z trezoru.
         if (zastaveno > 0) {
             if (SystemClock.elapsedRealtime() - zastaveno > 60_000) { Trezor.zamknout(); Zamky.zamknout() }
@@ -158,31 +237,47 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun Tema(obsah: @Composable () -> Unit) {
-    val tmave = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val barvy = when {
-        Build.VERSION.SDK_INT >= 31 -> if (tmave) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        tmave -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = barvy, content = obsah)
-}
-
-@Composable
-private fun Hlavni() {
+internal fun Hlavni() {
     val o = Nav.zasobnik.last()
     // Odemčený obsah a kódy se nemají objevit na snímku obrazovky ani v přehledu aplikací.
-    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor
+    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor || o is Obr.NasSeznam || o is Obr.Nas
     val okno = (LocalContext.current as? android.app.Activity)?.window
     LaunchedEffect(tajne) {
         val f = android.view.WindowManager.LayoutParams.FLAG_SECURE
         if (tajne) okno?.addFlags(f) else okno?.clearFlags(f)
+        // Cizí okno přes obrazovku by mohlo odchytit klepnutí nebo napodobit pole na kód.
+        if (Build.VERSION.SDK_INT >= 31) okno?.setHideOverlayWindows(tajne)
     }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
-    key(o) {
-        when (o) {
+    AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
+        ObsahObrazovky(cil)
+    }
+    PrubehDialog()
+    val zpravy = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        Oznameni.tok.collect { z ->
+            zpravy.currentSnackbarData?.dismiss()
+            launch {
+                val r = zpravy.showSnackbar(z.text, z.tlacitko, duration = if (z.tlacitko != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                if (r == SnackbarResult.ActionPerformed) z.akce()
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        SnackbarHost(zpravy, Modifier.navigationBarsPadding().padding(bottom = 84.dp))
+    }
+}
+
+@Composable
+private fun ObsahObrazovky(o: Obr) {
+    when (o) {
             is Obr.Domu -> DomuObr()
+            is Obr.DvaPanely -> DvaPanelyObr(o)
+            is Obr.Hledani -> HledaniObr(o)
+            is Obr.Rozbor -> RozborObr(o)
+            is Obr.Archiv -> ArchivObr(o)
+            is Obr.Editor -> EditorObr(o)
+            is Obr.Moznosti -> MoznostiObr()
             is Obr.Slozka -> SlozkaObr(o)
             is Obr.Media -> MediaObr(o)
             is Obr.Seznam -> SeznamObr(o)
@@ -194,9 +289,7 @@ private fun Hlavni() {
             is Obr.Zamek -> ZamekObr(o)
             is Obr.Prohlizec -> ProhlizecObr(o)
             is Obr.TrezorFoto -> TrezorFotoObr(o)
-        }
     }
-    PrubehDialog()
 }
 
 @Composable

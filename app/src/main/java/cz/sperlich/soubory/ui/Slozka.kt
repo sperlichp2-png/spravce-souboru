@@ -1,166 +1,312 @@
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+
 package cz.sperlich.soubory.ui
 
+import android.os.FileObserver
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import cz.sperlich.soubory.Druh
-import cz.sperlich.soubory.Misto
-import cz.sperlich.soubory.Nastaveni
-import cz.sperlich.soubory.Nav
-import cz.sperlich.soubory.Obr
-import cz.sperlich.soubory.Razeni
-import cz.sperlich.soubory.Soubory
-import cz.sperlich.soubory.Zamek
-import cz.sperlich.soubory.datumText
-import cz.sperlich.soubory.druhSouboru
-import cz.sperlich.soubory.jeMedium
-import cz.sperlich.soubory.otevrit
-import cz.sperlich.soubory.velikost
-import cz.sperlich.soubory.vlozitDo
-import cz.sperlich.soubory.zprava
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import cz.sperlich.soubory.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private data class Radek(val f: File, val slozka: Boolean, val velikost: Long, val zmeneno: Long, val pocet: Int, val druh: Druh, val zamek: Boolean)
+private data class Radek(val f: File, val slozka: Boolean, val velikost: Long, val zmeneno: Long, val pocet: Int, val druh: Druh, val zamek: Boolean) {
+    val popis
+        get() = when {
+            zamek -> "Zamčená složka • ${datumText(zmeneno)}"
+            slozka -> "${polozek(pocet)} • ${datumText(zmeneno)}"
+            else -> "${velikost(velikost)} • ${datumText(zmeneno)}"
+        }
+}
 
-private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek> {
-    val r = (dir.listFiles() ?: emptyArray())
+private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek>? {
+    val r = (dir.listFiles() ?: return null)
         .filter { skryte || !it.name.startsWith(".") }
         .map {
             val d = it.isDirectory
             Radek(
                 it, d, if (d) 0 else it.length(), it.lastModified(),
                 if (d) it.list()?.count { n -> skryte || !n.startsWith(".") } ?: 0 else 0,
-                druhSouboru(it), d && File(it, Zamek.SLOZKA).isDirectory
+                if (d) Druh.SLOZKA else druhJmena(it.name), d && File(it, Zamek.SLOZKA).isDirectory
             )
         }
-    val cmp = when (razeni) {
-        Razeni.NAZEV -> compareBy<Radek> { !it.slozka }.thenBy { it.f.name.lowercase() }
-        Razeni.DATUM -> compareBy<Radek> { !it.slozka }.thenByDescending { it.zmeneno }
-        Razeni.VELIKOST -> compareBy<Radek> { !it.slozka }.thenByDescending { it.velikost }.thenBy { it.f.name.lowercase() }
-    }
-    return r.sortedWith(cmp)
+    val slozkyPrvni = compareBy<Radek> { !it.slozka }
+    return r.sortedWith(
+        when (razeni) {
+            Razeni.NAZEV -> slozkyPrvni.thenBy(PRIROZENE) { it.f.name }
+            Razeni.DATUM -> slozkyPrvni.thenByDescending { it.zmeneno }
+            Razeni.VELIKOST -> slozkyPrvni.thenByDescending { it.velikost }.thenBy(PRIROZENE) { it.f.name }
+        }
+    )
 }
 
+/** Hlásí změny ve složce, i když je udělá jiná aplikace. */
 @Composable
-fun SlozkaObr(o: Obr.Slozka) {
+private fun Hlidac(dir: File, zmena: () -> Unit) {
+    LaunchedEffect(dir) {
+        val kanal = Channel<Unit>(Channel.CONFLATED)
+        val maska = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE
+        val h = object : FileObserver(dir, maska) {
+            override fun onEvent(event: Int, path: String?) { kanal.trySend(Unit) }
+        }
+        try {
+            h.startWatching()
+            for (x in kanal) { delay(400); if (!Prubeh.aktivni) zmena() }
+        } finally {
+            h.stopWatching()
+        }
+    }
+}
+
+/** [druhy] = složka v druhém panelu (jen v režimu dvou panelů), [aktivni] = tenhle panel reaguje na tlačítko Zpět. */
+@Composable
+fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var obnova by remember { mutableIntStateOf(0) }
     val skryte = Nastaveni.skryte
     val razeni = Nastaveni.razeni
-    val radky by produceState<List<Radek>?>(null, o.dir, obnova, skryte, razeni) {
-        value = withContext(Dispatchers.IO) { nactiSlozku(o.dir, skryte, razeni) }
+    val mrizka = Nastaveni.mrizka
+    val radky by produceState<Pair<File, List<Radek>?>?>(null, o.dir, obnova, Zmeny.verze, skryte, razeni) {
+        val d = o.dir
+        value = d to withContext(Dispatchers.IO) { nactiSlozku(d, skryte, razeni) }
     }
+    val r = radky?.takeIf { it.first == o.dir }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var pridat by remember { mutableStateOf(false) }
     val vybrane = o.vybrane
+    val vlozit = rememberVlozit(o.dir)
+    Hlidac(o.dir) { obnova++ }
 
-    LaunchedEffect(o.dir) {
-        if (o.posledniDir != null && o.posledniDir != o.dir) o.stav.scrollToItem(0)
-        o.posledniDir = o.dir
+    fun jdi(d: File) { o.posledni[o.dir.absolutePath] = o.stav.firstVisibleItemIndex; o.dir = d }
+    LaunchedEffect(o.dir, r != null) {
+        if (r != null && o.posledniDir != o.dir) {
+            if (o.posledniDir != null) o.posledni.remove(o.dir.absolutePath).let { i -> o.stav.scrollToItem(i ?: 0); if (i == null) o.stavMrizky.scrollToItem(0) }
+            o.posledniDir = o.dir
+        }
     }
-    BackHandler(vybrane.isNotEmpty() || o.dir != o.koren) {
-        if (vybrane.isNotEmpty()) vybrane.clear()
-        else o.dir = o.dir.parentFile ?: o.koren
+    BackHandler(aktivni && (vybrane.isNotEmpty() || o.dir != o.koren)) {
+        if (vybrane.isNotEmpty()) vybrane.clear() else jdi(o.dir.parentFile ?: o.koren)
     }
     fun prepni(f: File) { if (f in vybrane) vybrane.remove(f) else vybrane.add(f) }
-    val hotovo: () -> Unit = { vybrane.clear(); obnova++ }
+    /** Druhé podržení vybere celý úsek od naposledy vybrané položky. */
+    fun podrz(f: File) {
+        val l = r?.second?.map { it.f } ?: return
+        val a = vybrane.lastOrNull()?.let { l.indexOf(it) } ?: -1
+        val b = l.indexOf(f)
+        if (a < 0 || f in vybrane) prepni(f)
+        else (if (a < b) l.subList(a, b + 1) else l.subList(b, a + 1).reversed()).forEach { if (it !in vybrane) vybrane.add(it) }
+    }
+    fun otevriRadek(x: Radek) {
+        when {
+            vybrane.isNotEmpty() -> prepni(x.f)
+            x.zamek -> Nav.jdi(Obr.Zamek(Misto.Lok(x.f)))
+            x.slozka -> jdi(x.f)
+            else -> otevriSoubor(ctx, x.f, r?.second.orEmpty().filter { !it.slozka }.map { it.f })
+        }
+    }
 
-    val relativni = o.dir.absolutePath.removePrefix(o.koren.absolutePath)
     Scaffold(
         topBar = {
-            if (vybrane.isEmpty()) Lista(
-                if (o.dir == o.koren) o.nazev else o.dir.name,
-                o.nazev + relativni.ifEmpty { "" }
-            ) {
-                RazeniMenu()
-                IconButton(onClick = { dialog = "nova" }) { Icon(Icons.Filled.CreateNewFolder, "Nová složka") }
-            } else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); radky?.let { r -> vybrane.addAll(r.map { it.f }) } }) {
-                LokalniAkce(vybrane.toList(), hotovo, prejmenovat = { dialog = "prejmenovat" })
+            Column {
+                if (vybrane.isEmpty()) Lista(
+                    if (o.dir == o.koren) o.nazev else o.dir.name,
+                    r?.second?.let { l -> polozek(l.size) }
+                ) {
+                    if (druhy == null) IconButton(onClick = { Nav.jdi(Obr.Hledani(o.dir, if (o.dir == o.koren) o.nazev else o.dir.name)) }) {
+                        Icon(Icons.Filled.Search, "Hledat v této složce")
+                    }
+                    IconButton(onClick = { Nastaveni.mrizka = !mrizka }) {
+                        Icon(if (mrizka) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, if (mrizka) "Zobrazit jako seznam" else "Zobrazit jako mřížku")
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Další") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            PolozkyRazeni { menu = false }
+                            HorizontalDivider()
+                            val ma = o.dir.absolutePath in Nastaveni.oblibene
+                            DropdownMenuItem(text = { Text(if (ma) "Odebrat z oblíbených" else "Přidat do oblíbených") }, onClick = { menu = false; Nastaveni.prepniOblibene(o.dir) })
+                            if (druhy == null) DropdownMenuItem(text = { Text("Dva panely") }, onClick = {
+                                menu = false; Nav.jdi(Obr.DvaPanely(Obr.Slozka(o.koren, o.nazev, o.dir), Obr.Slozka(o.koren, o.nazev)))
+                            })
+                            DropdownMenuItem(text = { Text("Co tu zabírá místo") }, onClick = { menu = false; Nav.jdi(Obr.Rozbor(o.dir)) })
+                        }
+                    }
+                } else VyberLista(vybrane.size, { vybrane.clear() }, {
+                    vybrane.clear(); r?.second?.let { l -> vybrane.addAll(l.map { it.f }) }
+                }) {}
+                if (vybrane.isEmpty() && o.dir != o.koren) {
+                    val casti = generateSequence(o.dir) { if (it == o.koren) null else it.parentFile }.toList().asReversed()
+                    Drobky(casti.map { d -> (if (d == o.koren) o.nazev else d.name) to { jdi(d) } })
+                }
             }
         },
         bottomBar = {
-            SchrankaLista { scope.launch { vlozitDo(ctx, o.dir); obnova++ } }
+            if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true, druhy = druhy)
+            else SchrankaLista(vlozit)
+        },
+        floatingActionButton = {
+            if (vybrane.isEmpty() && Schranka.polozky.isEmpty()) Box {
+                FloatingActionButton(onClick = { pridat = true }) { Icon(Icons.Filled.Add, "Vytvořit") }
+                DropdownMenu(expanded = pridat, onDismissRequest = { pridat = false }) {
+                    DropdownMenuItem(text = { Text("Nová složka") }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) }, onClick = { pridat = false; dialog = "slozka" })
+                    DropdownMenuItem(text = { Text("Nový textový soubor") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) }, onClick = { pridat = false; dialog = "text" })
+                }
+            }
         }
     ) { pad ->
-        val r = radky
+        val l = r?.second
+        val spodek = PaddingValues(bottom = 96.dp)
         when {
             r == null -> Nacitani(pad)
-            r.isEmpty() -> Prazdne(pad, "Prázdná složka")
-            else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav) {
-                items(r, key = { it.f.absolutePath }) { radek ->
-                    RadekSouboru(
-                        nazev = radek.f.name,
-                        popis = if (radek.zamek) "Zamčená složka • ${datumText(radek.zmeneno)}"
-                        else if (radek.slozka) "${radek.pocet} položek • ${datumText(radek.zmeneno)}"
-                        else "${velikost(radek.velikost)} • ${datumText(radek.zmeneno)}",
-                        vybrano = radek.f in vybrane,
-                        klik = {
-                            when {
-                                vybrane.isNotEmpty() -> prepni(radek.f)
-                                radek.zamek -> Nav.jdi(Obr.Zamek(Misto.Lok(radek.f)))
-                                radek.slozka -> o.dir = radek.f
-                                jeMedium(radek.f.name) -> {
-                                    val media = r.filter { !it.slozka && jeMedium(it.f.name) }.map { it.f }
-                                    Nav.jdi(Obr.Prohlizec(media, media.indexOf(radek.f)))
-                                }
-                                else -> otevrit(ctx, radek.f)
-                            }
-                        },
-                        dlouze = { prepni(radek.f) }
-                    ) { if (radek.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(radek.f, radek.druh) }
+            l == null -> Prazdne(pad, "Tuhle složku systém nedovolí otevřít")
+            l.isEmpty() -> Prazdne(pad, "Prázdná složka")
+            mrizka -> LazyVerticalGrid(
+                GridCells.Adaptive(104.dp), Modifier.padding(pad).fillMaxSize(), state = o.stavMrizky,
+                contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(l, key = { it.f.name }) { x -> Bunka(x, x.f in vybrane, { otevriRadek(x) }, { podrz(x.f) }) }
+            }
+            else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav, contentPadding = spodek) {
+                items(l, key = { it.f.name }) { x ->
+                    RadekSouboru(x.f.name, x.popis, x.f in vybrane, { otevriRadek(x) }, { podrz(x.f) }) {
+                        if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh)
+                    }
                 }
             }
         }
     }
 
     when (dialog) {
-        "nova" -> TextDialog("Nová složka", "", ok = { jmeno ->
+        "slozka" -> TextDialog("Nová složka", "", ok = { jmeno ->
             dialog = null
-            scope.launch {
+            AppScope.launch {
                 val ok = withContext(Dispatchers.IO) { File(o.dir, jmeno).mkdir() }
-                if (!ok) zprava(ctx, "Složku nejde vytvořit") else obnova++
+                if (!ok) zprava(ctx, "Složku nejde vytvořit, možná už existuje") else obnova++
             }
         }, zrusit = { dialog = null })
+        "text" -> TextDialog("Nový textový soubor", "Poznámka.txt", ok = { jmeno ->
+            dialog = null
+            val f = File(o.dir, if ('.' in jmeno) jmeno else "$jmeno.txt")
+            AppScope.launch {
+                val ok = withContext(Dispatchers.IO) { runCatching { f.createNewFile() }.getOrDefault(false) }
+                if (!ok) zprava(ctx, "Soubor nejde vytvořit, možná už existuje") else { Zmeny.nahlas(); Nav.jdi(Obr.Editor(f)) }
+            }
+        }, zrusit = { dialog = null })
+    }
+}
 
-        "prejmenovat" -> {
-            val f = vybrane.firstOrNull()
-            if (f == null) dialog = null
-            else TextDialog("Přejmenovat", f.name, ok = { jmeno ->
-                dialog = null
-                scope.launch {
-                    val chyba = withContext(Dispatchers.IO) {
-                        val c = File(f.parentFile, jmeno)
-                        when {
-                            c.exists() -> "Tohle jméno už existuje"
-                            !f.renameTo(c) -> "Přejmenování se nepodařilo"
-                            else -> { Soubory.ohlasit(ctx, listOf(f, c)); null }
+@Composable
+fun PolozkyRazeni(zavri: () -> Unit) {
+    Razeni.entries.forEach { x ->
+        DropdownMenuItem(
+            text = { Text(x.popis) }, trailingIcon = { if (Nastaveni.razeni == x) Icon(Icons.Filled.Check, "Vybráno") },
+            onClick = { Nastaveni.razeni = x; zavri() }
+        )
+    }
+    DropdownMenuItem(
+        text = { Text("Skryté soubory") }, trailingIcon = { if (Nastaveni.skryte) Icon(Icons.Filled.Check, "Zapnuto") },
+        onClick = { Nastaveni.skryte = !Nastaveni.skryte; zavri() }
+    )
+}
+
+@Composable
+private fun Bunka(x: Radek, vybrano: Boolean, klik: () -> Unit, dlouze: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp))
+            .background(if (vybrano) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+            .combinedClickable(onClick = klik, onLongClick = dlouze).padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
+            if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true)
+            if (vybrano) Icon(Icons.Filled.CheckCircle, "Vybráno", Modifier.align(Alignment.TopEnd).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Text(
+            x.f.name, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, minLines = 2, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+}
+
+/** Otevře soubor tím nejlepším, co aplikace umí; [vedle] jsou soubory pro listování fotkami. */
+fun otevriSoubor(ctx: android.content.Context, f: File, vedle: List<File> = listOf(f)) {
+    when {
+        jeMedium(f.name) -> {
+            val media = vedle.filter { jeMedium(it.name) }.ifEmpty { listOf(f) }
+            Nav.jdi(Obr.Prohlizec(media, media.indexOf(f).coerceAtLeast(0)))
+        }
+        pripona(f.name) == "zip" -> Nav.jdi(Obr.Archiv(f))
+        jeText(f.name) && f.length() <= 1L shl 20 -> Nav.jdi(Obr.Editor(f))
+        else -> otevrit(ctx, f)
+    }
+}
+
+/** Dva panely: na šířku vedle sebe, na výšku se mezi nimi přejíždí prstem. */
+@Composable
+fun DvaPanelyObr(o: Obr.DvaPanely) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 600.dp) Row(Modifier.fillMaxSize()) {
+            listOf(o.levy, o.pravy).forEachIndexed { i, p ->
+                if (i == 1) VerticalDivider()
+                Box(Modifier.weight(1f).pointerInput(i) {
+                    awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); o.aktivni = i } }
+                }) { SlozkaObr(p, druhy = (if (i == 0) o.pravy else o.levy).dir, aktivni = o.aktivni == i) }
+            }
+        } else {
+            val scope = rememberCoroutineScope()
+            val stav = rememberPagerState(o.aktivni) { 2 }
+            LaunchedEffect(stav.currentPage) { o.aktivni = stav.currentPage }
+            Column(Modifier.fillMaxSize()) {
+                HorizontalPager(stav, Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars), beyondViewportPageCount = 1) { i ->
+                    SlozkaObr(if (i == 0) o.levy else o.pravy, druhy = (if (i == 0) o.pravy else o.levy).dir, aktivni = stav.currentPage == i)
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    TabRow(stav.currentPage, Modifier.navigationBarsPadding(), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        listOf(o.levy, o.pravy).forEachIndexed { i, p ->
+                            Tab(stav.currentPage == i, { scope.launch { stav.animateScrollToPage(i) } }, text = {
+                                Text((if (i == 0) "Vlevo: " else "Vpravo: ") + if (p.dir == p.koren) p.nazev else p.dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            })
                         }
                     }
-                    if (chyba != null) zprava(ctx, chyba)
-                    hotovo()
                 }
-            }, zrusit = { dialog = null })
+            }
         }
     }
 }

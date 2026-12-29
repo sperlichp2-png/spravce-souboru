@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Jen sdílená úložiště a dočasné kopie. Nastavení, hesla a klíče aplikace z /data se tudy ven nedostanou. -->
 <paths>
-    <root-path name="koren" path="/" />
-    <cache-path name="cache" path="." />
+    <root-path name="uloziste" path="storage/" />
+    <cache-path name="nas" path="nas/" />
+    <cache-path name="trezor" path="trezor/" />
+    <cache-path name="zamek" path="zamek/" />
 </paths>

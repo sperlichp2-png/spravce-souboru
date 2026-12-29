@@ -191,9 +191,11 @@ private fun OdemknoutTrezor() {
     fun odemkni() {
         pracuji = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { Trezor.odemknoutPinem(pin) }.getOrDefault(false) }
+            val v = withContext(Dispatchers.IO) { runCatching { Trezor.odemknoutPinem(pin) } }
             pracuji = false
-            if (!ok) { chyba = "Špatný kód"; pin = "" }
+            v.onFailure { chyba = it.message ?: "Trezor nejde otevřít" }.onSuccess { ok ->
+                if (!ok) { chyba = Trezor.cekatSekund().let { if (it > 0) "Moc pokusů. Zkus to znovu za $it s." else "Špatný kód" }; pin = "" }
+            }
         }
     }
 

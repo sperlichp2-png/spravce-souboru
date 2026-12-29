@@ -85,22 +85,20 @@ import cz.sperlich.soubory.Prubeh
 import cz.sperlich.soubory.Razeni
 import cz.sperlich.soubory.Schranka
 import cz.sperlich.soubory.Trezor
-import cz.sperlich.soubory.sPrubehem
-import cz.sperlich.soubory.sdilet
-import cz.sperlich.soubory.zprava
-import kotlinx.coroutines.launch
+import cz.sperlich.soubory.chybaJmena
 import java.io.File
 
 @Composable
 fun Lista(
-    titulek: String,
+    titulek: String = "",
     podtitul: String? = null,
     zpet: (() -> Unit)? = { Nav.zpet() },
+    titulekObsah: (@Composable () -> Unit)? = null,
     akce: @Composable RowScope.() -> Unit = {}
 ) {
     TopAppBar(
         title = {
-            Column {
+            if (titulekObsah != null) titulekObsah() else Column {
                 Text(titulek, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (podtitul != null) Text(
                     podtitul, style = MaterialTheme.typography.bodySmall, maxLines = 1,
@@ -151,22 +149,22 @@ fun ikonaDruhu(d: Druh): ImageVector = when (d) {
 }
 
 @Composable
-fun IkonaDruhu(d: Druh, modifier: Modifier = Modifier) {
+fun IkonaDruhu(d: Druh, modifier: Modifier = Modifier, velka: Boolean = false) {
     val b = barvaDruhu(d)
     Box(
-        modifier.clip(RoundedCornerShape(10.dp)).background(b.copy(alpha = 0.15f)),
+        modifier.clip(RoundedCornerShape(12.dp)).background(b.copy(alpha = 0.15f)),
         contentAlignment = Alignment.Center
-    ) { Icon(ikonaDruhu(d), null, tint = b, modifier = Modifier.size(26.dp)) }
+    ) { Icon(ikonaDruhu(d), null, tint = b, modifier = Modifier.size(if (velka) 44.dp else 26.dp)) }
 }
 
 @Composable
-fun NahledSouboru(f: File, d: Druh, modifier: Modifier = Modifier.size(44.dp)) {
+fun NahledSouboru(f: File, d: Druh, modifier: Modifier = Modifier.size(44.dp), velka: Boolean = false) {
     if (d == Druh.OBRAZEK || d == Druh.VIDEO) {
         AsyncImage(
             model = f, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = modifier.clip(RoundedCornerShape(10.dp))
+            modifier = modifier.clip(RoundedCornerShape(12.dp)).background(barvaDruhu(d).copy(alpha = 0.15f))
         )
-    } else IkonaDruhu(d, modifier)
+    } else IkonaDruhu(d, modifier, velka)
 }
 
 @Composable
@@ -176,13 +174,14 @@ fun RadekSouboru(
     vybrano: Boolean,
     klik: () -> Unit,
     dlouze: () -> Unit,
+    fajfka: Boolean = true,
     nahled: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth()
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(16.dp))
             .background(if (vybrano) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .combinedClickable(onClick = klik, onLongClick = dlouze)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { nahled() }
@@ -191,7 +190,7 @@ fun RadekSouboru(
             Text(nazev, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             Text(popis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (vybrano) Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+        if (vybrano && fajfka) Icon(Icons.Filled.CheckCircle, "Vybráno", tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -213,9 +212,15 @@ fun TextDialog(titulek: String, vychozi: String, ok: (String) -> Unit, zrusit: (
     AlertDialog(
         onDismissRequest = zrusit,
         title = { Text(titulek) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        text = {
+            val chyba = chybaJmena(text.trim())
+            OutlinedTextField(
+                text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = chyba != null && text.isNotEmpty(),
+                supportingText = { if (chyba != null && text.isNotEmpty()) Text(chyba) }
+            )
+        },
         confirmButton = {
-            TextButton(onClick = { ok(text.trim()) }, enabled = text.isNotBlank() && !text.contains('/')) { Text("OK") }
+            TextButton(onClick = { ok(text.trim()) }, enabled = chybaJmena(text.trim()) == null) { Text("OK") }
         },
         dismissButton = { TextButton(onClick = zrusit) { Text("Zrušit") } }
     )
@@ -283,83 +288,3 @@ fun SchrankaLista(vlozit: () -> Unit) {
     }
 }
 
-@Composable
-fun RazeniMenu() {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Řazení") }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            Razeni.entries.forEach { r ->
-                DropdownMenuItem(
-                    text = { Text(r.popis) },
-                    leadingIcon = { if (Nastaveni.razeni == r) Icon(Icons.Filled.Check, null) },
-                    onClick = { Nastaveni.razeni = r; menu = false }
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Zobrazit skryté soubory") },
-                leadingIcon = { if (Nastaveni.skryte) Icon(Icons.Filled.Check, null) },
-                onClick = { Nastaveni.skryte = !Nastaveni.skryte; menu = false }
-            )
-        }
-    }
-}
-
-/** Akce pro vybrané soubory v telefonu: kopírovat, vyjmout, smazat, sdílet, do trezoru. */
-@Composable
-fun LokalniAkce(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: (() -> Unit)? = null) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
-    var mazat by remember { mutableStateOf(false) }
-    IconButton(onClick = {
-        Schranka.nastav(vybrane.map { Polozka.Lok(it) }, false)
-        zprava(ctx, "Zkopírováno – otevři cílovou složku a dej Vložit sem")
-        hotovo()
-    }) { Icon(Icons.Filled.ContentCopy, "Kopírovat") }
-    IconButton(onClick = {
-        Schranka.nastav(vybrane.map { Polozka.Lok(it) }, true)
-        zprava(ctx, "Vyjmuto – otevři cílovou složku a dej Vložit sem")
-        hotovo()
-    }) { Icon(Icons.Filled.ContentCut, "Vyjmout") }
-    IconButton(onClick = { mazat = true }) { Icon(Icons.Filled.Delete, "Smazat") }
-    Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Další") }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (prejmenovat != null && vybrane.size == 1) DropdownMenuItem(
-                text = { Text("Přejmenovat") }, onClick = { menu = false; prejmenovat() }
-            )
-            DropdownMenuItem(text = { Text("Sdílet") }, onClick = { menu = false; sdilet(ctx, vybrane) })
-            if (vybrane.size == 1 && vybrane[0].isDirectory) DropdownMenuItem(
-                text = { Text("Zamknout složku") },
-                onClick = {
-                    menu = false
-                    val m = Misto.Lok(vybrane[0])
-                    hotovo()
-                    Nav.jdi(Obr.Zamek(m))
-                }
-            )
-            DropdownMenuItem(text = { Text("Přesunout do trezoru") }, onClick = {
-                menu = false
-                Trezor.cekajici = vybrane.toList()
-                hotovo()
-                Nav.jdi(Obr.Trezor)
-            })
-        }
-    }
-    if (mazat) Potvrzeni(
-        titulek = "Přesunout do koše?",
-        text = if (vybrane.size == 1) vybrane[0].name else "${vybrane.size} položek",
-        tlacitko = "Do koše",
-        ok = {
-            mazat = false
-            val seznam = vybrane.toList()
-            scope.launch {
-                sPrubehem(ctx, "Přesouvám do koše…") { Kos.vyhodit(ctx, seznam) }
-                hotovo()
-            }
-        },
-        zrusit = { mazat = false }
-    )
-}

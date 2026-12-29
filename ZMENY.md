@@ -1,0 +1,13 @@
+## Verze 2
+- Nový vzhled: domovská obrazovka s přehledem místa, světlý, tmavý i černý režim, seznam nebo mřížka
+- Hledání v celém telefonu i ve složce, bez ohledu na háčky a čárky
+- Dva panely, cesta po složkách, výběr úseku podržením, akce dole v dosahu palce
+- ZIP: zabalit, prohlédnout, bezpečně rozbalit
+- Uvolnit místo: největší složky, velké soubory, duplicity
+- Hromadné přejmenování, vlastnosti s otiskem SHA-256, úprava textových souborů, oblíbené složky
+- Mazání jde vzít zpět; při kopírování se aplikace zeptá na soubory se stejným jménem
+- Ukládání souborů poslaných z jiných aplikací přes Sdílet
+- NAS: kopírování v rámci NAS i mezi dvěma NAS, volné místo, potvrzení otisku serveru
+- Opraveno: smazání souboru se znakem * ve jménu mohlo na NAS smazat i jiné soubory
+- Opraveno: smazání odkazu na složku na NAS mazalo obsah té složky
+- Trezor: silnější ochrana kódu, druhá kopie klíče, zpomalení hádání

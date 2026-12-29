@@ -8,14 +8,14 @@ def cisloSestaveni = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
 
 android {
     namespace 'cz.sperlich.soubory'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId 'cz.sperlich.soubory'
         minSdk 30
-        targetSdk 34
+        targetSdk 35
         versionCode cisloSestaveni
-        versionName "1.0." + cisloSestaveni
+        versionName "2.0." + cisloSestaveni
     }
 
     // Podpisový klíč není v repozitáři. Workflow ho předá z GitHub secretu PODPIS.
@@ -50,8 +50,28 @@ android {
         compose true
     }
     lint {
+        // Bezpečnostní nálezy sestavení zastaví, ostatní se jen vypíšou.
+        abortOnError true
         checkReleaseBuilds false
-        abortOnError false
+        warningsAsErrors false
+        checkDependencies false
+        textReport true
+        disable 'GradleDependency', 'AndroidGradlePluginVersion', 'OldTargetApi'
+        // Aplikace je správce souborů mimo Google Play, bez těchhle oprávnění nemá smysl.
+        disable 'ScopedStorage', 'QueryAllPackagesPermission', 'AllFilesAccessPolicy', 'RequestInstallPackagesPolicy'
+        fatal 'AllowBackup', 'HardcodedDebugMode', 'SetWorldReadable', 'SetWorldWritable', 'TrustAllX509TrustManager', 'BadHostnameVerifier',
+                'GetInstance', 'UnspecifiedRegisterReceiverFlag', 'UnsafeIntentLaunch', 'ExportedService', 'ExportedReceiver', 'ExportedContentProvider',
+                'LaunchActivityFromNotification', 'MutableImplicitPendingIntent', 'InsecureBaseConfiguration', 'UnsafeDynamicallyLoadedCode'
+    }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                systemProperty 'robolectric.graphicsMode', 'NATIVE'
+                maxHeapSize = '2g'
+                testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams = true }
+            }
+        }
     }
     packaging {
         resources {
@@ -71,5 +91,11 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation 'io.coil-kt:coil-video:2.7.0'
-    implementation 'com.github.mwiede:jsch:0.2.20'
+    implementation 'com.github.mwiede:jsch:2.28.6'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation platform('androidx.compose:compose-bom:2024.09.00')
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

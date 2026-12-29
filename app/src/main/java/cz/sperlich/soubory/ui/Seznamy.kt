@@ -42,13 +42,13 @@ import cz.sperlich.soubory.Nav
 import cz.sperlich.soubory.Obr
 import cz.sperlich.soubory.Soubory
 import cz.sperlich.soubory.Uloziste
+import cz.sperlich.soubory.Zmeny
 import cz.sperlich.soubory.VKosi
 import cz.sperlich.soubory.datumText
 import cz.sperlich.soubory.denKlic
 import cz.sperlich.soubory.denText
 import cz.sperlich.soubory.druhJmena
 import cz.sperlich.soubory.jeMedium
-import cz.sperlich.soubory.otevrit
 import cz.sperlich.soubory.sPrubehem
 import cz.sperlich.soubory.velikost
 import cz.sperlich.soubory.zprava
@@ -63,7 +63,7 @@ enum class SeznamDruh { POSLEDNI, AUDIO, DOKUMENTY }
 fun SeznamObr(o: Obr.Seznam) {
     val ctx = LocalContext.current
     var obnova by remember { mutableIntStateOf(0) }
-    val data by produceState<List<MSoubor>?>(null, obnova) {
+    val data by produceState<List<MSoubor>?>(null, obnova, Zmeny.verze) {
         value = withContext(Dispatchers.IO) {
             when (o.druh) {
                 SeznamDruh.POSLEDNI -> Uloziste.posledniSoubory(ctx)
@@ -78,9 +78,9 @@ fun SeznamObr(o: Obr.Seznam) {
 
     Scaffold(topBar = {
         if (vybrane.isEmpty()) Lista(o.titulek, data?.let { "${it.size} souborů" })
-        else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }) {
-            LokalniAkce(vybrane.toList(), { vybrane.clear(); obnova++ })
-        }
+        else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }) {}
+    }, bottomBar = {
+        if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true)
     }) { pad ->
         val d = data
         when {
@@ -111,7 +111,7 @@ fun SeznamObr(o: Obr.Seznam) {
                                         vybrane.isNotEmpty() -> prepni(m.soubor)
                                         druh == Druh.OBRAZEK || druh == Druh.VIDEO ->
                                             Nav.jdi(Obr.Prohlizec(media, media.indexOf(m.soubor)))
-                                        else -> otevrit(ctx, m.soubor)
+                                        else -> otevriSoubor(ctx, m.soubor)
                                     }
                                 },
                                 dlouze = { prepni(m.soubor) }
