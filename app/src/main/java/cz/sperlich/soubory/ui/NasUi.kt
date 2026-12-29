@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -306,9 +307,9 @@ fun NasObr(o: Obr.Nas) {
     ) { pad ->
         val v = vysledek
         when {
-            chybaDomov != null -> ChybaNas(pad, chybaDomov!!) { obnova++ }
+            chybaDomov != null -> ChybaNas(pad, chybaDomov!!, o.p) { obnova++ }
             v == null -> Nacitani(pad)
-            v.chyba != null -> ChybaNas(pad, v.chyba) { obnova++ }
+            v.chyba != null -> ChybaNas(pad, v.chyba, o.p) { obnova++ }
             v.seznam.isNullOrEmpty() -> Prazdne(pad, "Prázdná složka")
             else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav) {
                 items(v.seznam.orEmpty(), key = { it.cesta }) { s ->
@@ -382,13 +383,31 @@ private fun RazeniNas(novaSlozka: () -> Unit) {
 }
 
 @Composable
-private fun ChybaNas(pad: androidx.compose.foundation.layout.PaddingValues, text: String, znovu: () -> Unit) {
+private fun ChybaNas(pad: androidx.compose.foundation.layout.PaddingValues, text: String, p: Pripojeni, znovu: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kroky by remember { mutableStateOf<List<Pair<Boolean, String>>?>(null) }
+    var zjistuji by remember { mutableStateOf(false) }
     Column(
-        Modifier.padding(pad).fillMaxSize().padding(32.dp),
+        Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text(text, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(16.dp))
-        Button(onClick = znovu) { Text("Zkusit znovu") }
+        Button(onClick = { kroky = null; znovu() }, modifier = Modifier.fillMaxWidth()) { Text("Zkusit znovu") }
+        FilledTonalButton(enabled = !zjistuji, modifier = Modifier.fillMaxWidth(), onClick = {
+            zjistuji = true
+            scope.launch {
+                kroky = withContext(Dispatchers.IO) { Nas.zjistiPricinu(ctx, p) }
+                zjistuji = false
+            }
+        }) { Text(if (zjistuji) "Zkouším krok za krokem…" else "Zjistit příčinu") }
+        kroky?.let { l ->
+            Spacer(Modifier.height(16.dp))
+            l.forEach { (ok, t) ->
+                Text((if (ok) "✓ " else "✗ ") + t, Modifier.padding(vertical = 4.dp), color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
+            }
+            TextButton(onClick = { kopirovatText(ctx, l.joinToString("\n") { (ok, t) -> (if (ok) "OK: " else "CHYBA: ") + t }) }) { Text("Zkopírovat výsledek") }
+        }
     }
 }

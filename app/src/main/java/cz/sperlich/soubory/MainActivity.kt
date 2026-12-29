@@ -207,6 +207,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (isFinishing) Nas.odpojitVse()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         casovac.removeCallbacks(zamkniPoCase)

@@ -59,6 +59,13 @@ fun chybaText(e: Throwable): String {
         m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->
             "Server se hlásí jiným klíčem než dřív, může to být podvrh. Pokud jsi NAS přeinstaloval, dej v úpravě připojení „Zapomenout klíč serveru“."
         m.contains("UnknownHost", true) || e is java.net.UnknownHostException -> "Server nenalezen – zkontroluj adresu"
+        m.contains("EHOSTUNREACH", true) || m.contains("ENETUNREACH", true) || m.contains("No route", true) || m.contains("unreachable", true) ->
+            "NAS není v téhle síti vidět – jsi na domácí Wi-Fi a je zapnutý?"
+        m.contains("End of IO", true) || m.contains("Connection reset", true) || m.contains("closed by foreign host", true) || m.contains("Too many", true) || m.contains("Not allowed", true) ->
+            "NAS spojení zavřel. Pokud se to opakuje, dej „Zjistit příčinu“."
+        m.contains("session is down", true) || m.contains("Pipe closed", true) || m.contains("Broken pipe", true) || m.contains("connection abort", true) || m.contains("channel is not opened", true) ->
+            "Spojení s NAS se přerušilo, zkus to znovu"
+        m.contains("ENOSPC", true) || m.contains("No space left", true) -> "Není dost volného místa"
         m.contains("timeout", true) || m.contains("timed out", true) -> "NAS neodpovídá – jsi na domácí Wi-Fi?"
         m.contains("Connection refused", true) -> "NAS odmítl spojení – běží na něm SSH/SFTP?"
         m.contains("Permission denied", true) -> "Nemáš oprávnění"

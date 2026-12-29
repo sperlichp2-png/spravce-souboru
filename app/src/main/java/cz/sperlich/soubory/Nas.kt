@@ -82,11 +82,15 @@ object PripojeniUloziste {
     }
 
     private fun uloz(ctx: Context, s: List<Pripojeni>) {
+        val stara = runCatching {
+            JSONArray(prefs(ctx).getString("seznam", "[]")).let { a -> (0 until a.length()).associate { a.getJSONObject(it).let { o -> o.getString("id") to o.optString("heslo") } } }
+        }.getOrDefault(emptyMap())
         val a = JSONArray()
         s.forEach {
             a.put(
                 JSONObject().put("id", it.id).put("nazev", it.nazev).put("host", it.host).put("port", it.port)
-                    .put("uzivatel", it.uzivatel).put("heslo", Klicenka.zasifruj(it.heslo)).put("slozka", it.slozka)
+                    // Heslo, které teď nejde rozšifrovat, se nepřepíše prázdným.
+                    .put("uzivatel", it.uzivatel).put("heslo", if (it.heslo.isEmpty()) stara[it.id] ?: "" else Klicenka.zasifruj(it.heslo)).put("slozka", it.slozka)
             )
         }
         prefs(ctx).edit().putString("seznam", a.toString()).apply()
@@ -112,7 +116,10 @@ class NeznamyServer(val adresa: String, val otisk: String) :
 
 /** SFTP klient (Raspberry Pi s OpenMediaVault). */
 object Nas {
-    private val kanaly = HashMap<String, ChannelSftp>()
+    private class Spojeni(val ch: ChannelSftp, @Volatile var naposledy: Long)
+
+    private val kanaly = java.util.concurrent.ConcurrentHashMap<String, Spojeni>()
+    private val zamky = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     /** Otisky, které uživatel právě potvrdil (připojení -> otisk). */
     private val potvrzene = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -153,16 +160,22 @@ object Nas {
     private fun knownHosts(ctx: Context) = File(ctx.filesDir, "known_hosts")
 
     fun zapomenoutKlice(ctx: Context) {
-        synchronized(this) {
-            kanaly.keys.toList().forEach { odpojit(it) }
-            knownHosts(ctx).delete()
-        }
+        odpojitVse()
+        knownHosts(ctx).delete()
     }
 
     private fun kanal(ctx: Context, p: Pripojeni): ChannelSftp {
-        kanaly[p.id]?.let { if (it.isConnected && it.session.isConnected) return it }
+        kanaly[p.id]?.let { x ->
+            val ted = android.os.SystemClock.elapsedRealtime()
+            // Po delší pauze (zhasnutý displej, jiná Wi-Fi) může být spojení mrtvé, i když se tváří živě.
+            val zije = runCatching {
+                x.ch.isConnected && x.ch.session.isConnected && (ted - x.naposledy < 10_000 || x.ch.stat(".") != null)
+            }.getOrDefault(false)
+            if (zije) return x.ch
+        }
         odpojit(p.id)
-        return noveSpojeni(ctx, p).also { kanaly[p.id] = it }
+        if (p.heslo.isEmpty()) throw IOException("Uložené heslo k NAS nejde přečíst. Otevři „Spravovat připojení“, tužku u NAS a zadej heslo znovu.")
+        return noveSpojeni(ctx, p).also { kanaly[p.id] = Spojeni(it, android.os.SystemClock.elapsedRealtime()) }
     }
 
     /** Samostatné spojení, o které se stará volající. */
@@ -182,40 +195,54 @@ object Nas {
         s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
         // Špatné heslo nezkoušet pořád dokola, server by mohl telefon zablokovat.
         s.setConfig("MaxAuthTries", "2")
-        s.setServerAliveInterval(20000)
+        s.setServerAliveInterval(10000)
+        s.setServerAliveCountMax(2)
         try {
             s.connect(15000)
         } catch (e: JSchException) {
+            runCatching { s.disconnect() }
             info.neznamy?.let { throw NeznamyServer(adresa, it) }
             throw e
         }
         potvrzene.remove(p.id)
-        val ch = s.openChannel("sftp") as ChannelSftp
-        ch.connect(15000)
-        return ch
-    }
-
-    fun odpojit(id: String) {
-        synchronized(this) {
-            kanaly.remove(id)?.let { ch ->
-                runCatching { ch.disconnect() }
-                runCatching { ch.session.disconnect() }
-            }
+        try {
+            val ch = s.openChannel("sftp") as ChannelSftp
+            ch.connect(15000)
+            return ch
+        } catch (e: Exception) {
+            // Jinak by přihlášení zůstala viset a server by časem další odmítl.
+            runCatching { s.disconnect() }
+            throw IOException("Přihlášení prošlo, ale NAS nepovolil přenos souborů (SFTP): ${e.message}")
         }
     }
 
-    private fun <T> s(ctx: Context, p: Pripojeni, blok: (ChannelSftp) -> T): T = synchronized(this) {
+    fun odpojit(id: String) {
+        // Mimo hlavní vlákno a bez čekání na běžící operaci, ať se obrazovka nikdy nezasekne.
+        kanaly.remove(id)?.let { x -> Thread { zavrit(x.ch) }.start() }
+    }
+
+    fun odpojitVse() = kanaly.keys.toList().forEach { odpojit(it) }
+
+    /** Odpověď serveru „tohle nejde“ spojení nepoškodí. Po jakékoli jiné chybě se už použít nesmí: odpovědi by se míchaly. */
+    private fun spojeniVPoradku(e: Exception) = when (e) {
+        is com.jcraft.jsch.SftpException -> e.cause == null && e.id in 1..8 && (e.id != ChannelSftp.SSH_FX_FAILURE || !e.message.isNullOrEmpty())
+        else -> false
+    }
+
+    /** opakovat = operace jen čte, takže ji po výpadku jde bez rizika spustit znovu. */
+    private fun <T> s(ctx: Context, p: Pripojeni, opakovat: Boolean = false, blok: (ChannelSftp) -> T): T = synchronized(zamky.getOrPut(p.id) { Any() }) {
         val ch = kanal(ctx, p)
         try {
-            blok(ch)
+            blok(ch).also { kanaly[p.id]?.naposledy = android.os.SystemClock.elapsedRealtime() }
         } catch (e: Zruseno) {
+            odpojit(p.id)
             throw e
         } catch (e: NeznamyServer) {
             throw e
         } catch (e: Exception) {
-            val spojeno = runCatching { ch.isConnected && ch.session.isConnected }.getOrDefault(false)
-            if (spojeno) throw e
+            if (spojeniVPoradku(e)) throw e
             odpojit(p.id)
+            if (!opakovat) throw e
             blok(kanal(ctx, p))
         }
     }
@@ -224,7 +251,7 @@ object Nas {
     fun rodic(c: String): String = c.trimEnd('/').substringBeforeLast('/', "").ifEmpty { "/" }
 
     fun domov(ctx: Context, p: Pripojeni): String =
-        s(ctx, p) { ch -> if (p.slozka.isNotBlank()) p.slozka.trim() else ch.pwd() }
+        s(ctx, p, opakovat = true) { ch -> if (p.slozka.isNotBlank()) p.slozka.trim() else ch.pwd() }
 
     private fun u(c: String) = sftpUvod(c)
 
@@ -249,7 +276,7 @@ object Nas {
         return out
     }
 
-    fun seznam(ctx: Context, p: Pripojeni, cesta: String): List<VzdSoubor> = s(ctx, p) { ch ->
+    fun seznam(ctx: Context, p: Pripojeni, cesta: String): List<VzdSoubor> = s(ctx, p, opakovat = true) { ch ->
         polozky(ch, cesta)
             .filter { Nastaveni.skryte || !it.filename.startsWith(".") }
             .map { e ->
@@ -353,7 +380,11 @@ object Nas {
             ch.mkdir(c)
             (f.listFiles() ?: throw IOException("Složku ${f.name} nejde přečíst")).forEach { nahrajStrom(ch, it, spoj(c, it.name), pricti) }
         } else {
-            f.inputStream().use { ch.put(it, u(c), Monitor(pricti), ChannelSftp.OVERWRITE) }
+            try {
+                f.inputStream().use { ch.put(it, u(c), Monitor(pricti), ChannelSftp.OVERWRITE) }
+            } catch (e: Exception) {
+                throw IOException("Nahrávání ${f.name} se přerušilo, na NAS mohl zůstat neúplný soubor „${c.substringAfterLast('/')}“ (${e.message})", e)
+            }
             if (Prubeh.zruseno) {
                 runCatching { ch.rm(u(c)) }
                 throw Zruseno()
@@ -389,6 +420,64 @@ object Nas {
         cesty.forEach { c ->
             if (rodic(c) != cil.trimEnd('/').ifEmpty { "/" }) ch.rename(u(c), u(volneVzd(ch, cil, c.trimEnd('/').substringAfterLast('/'))))
         }
+    }
+
+    /** Projde připojení krok za krokem a řekne, kde přesně to vázne. */
+    fun zjistiPricinu(ctx: Context, p: Pripojeni): List<Pair<Boolean, String>> {
+        val v = ArrayList<Pair<Boolean, String>>()
+        odpojit(p.id)
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val nc = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val wifi = nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val vpn = nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+        v += (wifi || vpn) to when { vpn -> "Telefon jede přes VPN"; wifi -> "Telefon je na Wi-Fi"; nc == null -> "Telefon není připojený k síti"; else -> "Telefon není na Wi-Fi, jede přes mobilní data" }
+        val sock = java.net.Socket()
+        try {
+            sock.connect(java.net.InetSocketAddress(java.net.InetAddress.getByName(p.host), p.port), 6000)
+            v += true to "NAS ${p.host} na portu ${p.port} odpovídá"
+            sock.soTimeout = 6000
+            val b = ByteArray(255)
+            val n = try { sock.getInputStream().read(b) } catch (e: java.net.SocketTimeoutException) { -2 } catch (e: IOException) { -1 }
+            val pozdrav = if (n > 0) String(b, 0, n, Charsets.ISO_8859_1).lineSequence().first().trim() else ""
+            if (!pozdrav.startsWith("SSH-")) {
+                v += false to when {
+                    n == -1 -> "NAS spojení hned zavírá. Nejspíš tenhle telefon dočasně zablokoval kvůli opakovaným pokusům (fail2ban nebo ochrana SSH). Počkej 10 minut, nebo restartuj na NAS službu SSH."
+                    n == -2 -> "Na portu ${p.port} se nikdo neozývá, SSH na NAS se možná zaseklo. Restartuj ho."
+                    pozdrav.contains("Not allowed", true) || pozdrav.contains("MaxStartups", true) -> "NAS teď tenhle telefon odmítá kvůli předchozím pokusům. Počkej 10 minut."
+                    else -> "Na portu ${p.port} není SSH, ale něco jiného: ${pozdrav.take(60)}"
+                }
+                return v
+            }
+            v += true to "Běží na něm SSH (${pozdrav.take(60)})"
+        } catch (e: java.net.UnknownHostException) {
+            v += false to "Adresu ${p.host} telefon nezná. Zkus místo jména IP adresu."; return v
+        } catch (e: IOException) {
+            val m = e.message.orEmpty()
+            v += false to when {
+                m.contains("refused", true) -> "NAS je zapnutý, ale na portu ${p.port} spojení odmítá. SSH na něm neběží, nebo tenhle telefon blokuje firewall."
+                m.contains("unreach", true) || m.contains("EHOST", true) -> "K adrese ${p.host} vede cesta jen z domácí sítě, nebo je NAS vypnutý či má jinou IP adresu."
+                else -> "NAS na adrese ${p.host} neodpovídá. Je zapnutý? Nezměnila se jeho IP adresa? (${m.take(80)})"
+            }
+            return v
+        } finally {
+            runCatching { sock.close() }
+        }
+        try {
+            if (p.heslo.isEmpty()) { v += false to "Uložené heslo nejde přečíst, zadej ho znovu v úpravě připojení"; return v }
+            val ch = noveSpojeni(ctx, p)
+            try {
+                v += true to "Přihlášení uživatele ${p.uzivatel} prošlo"
+                val d = p.slozka.trim().ifEmpty { ch.pwd() }
+                try { v += true to "Složka $d jde otevřít, položek: ${polozky(ch, d).size}" } catch (e: Exception) { v += false to "Složku $d nejde otevřít: ${chybaText(e)}" }
+            } finally {
+                zavrit(ch)
+            }
+        } catch (e: NeznamyServer) {
+            v += false to "Otisk NAS ještě není potvrzený. Dej Zkusit znovu a potvrď ho."
+        } catch (e: Exception) {
+            v += false to "${chybaText(e)}\n(${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)})"
+        }
+        return v
     }
 
     /** Volné a celkové místo na disku se složkou, když to server umí říct. */

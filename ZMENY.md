@@ -1,3 +1,8 @@
+## Oprava připojení k NAS
+- Po přerušeném přenosu nebo výpadku se aplikace k NAS zase připojí; dřív zůstala viset na rozbitém spojení
+- Tlačítko „Zjistit příčinu“ projde připojení krok za krokem a řekne, kde vázne
+- Srozumitelnější chybové hlášky, odezva i při nedostupném NAS
+
 ## Verze 2
 - Nový vzhled: domovská obrazovka s přehledem místa, světlý, tmavý i černý režim, seznam nebo mřížka
 - Hledání v celém telefonu i ve složce, bez ohledu na háčky a čárky

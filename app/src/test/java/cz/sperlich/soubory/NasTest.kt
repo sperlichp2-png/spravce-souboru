@@ -43,6 +43,30 @@ class NasTest {
         try { Nas.domov(ctx, p("spatne", "y")); throw AssertionError() } catch (e: Exception) { assertEquals("Špatné jméno nebo heslo k NAS", chybaText(e)) }
     }
 
+    @Test fun poChybeSeZasePripoji() {
+        val koren = Nas.spoj(pripoj(), "ch-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
+        val f = File(tmp.newFolder(), "velky.bin").apply { writeBytes(ByteArray(20_000_000)) }
+        Nas.nahrat(ctx, p(), listOf(f), koren)
+        // Zrušený přenos nesmí připojení rozbít
+        repeat(3) {
+            Prubeh.zruseno = true
+            try { Nas.stahnout(ctx, p(), listOf("$koren/velky.bin" to false), tmp.newFolder()); throw AssertionError() } catch (e: Zruseno) {}
+            Prubeh.zruseno = false
+            assertEquals(listOf("velky.bin"), Nas.seznam(ctx, p(), koren).map { it.jmeno })
+        }
+        // Chyba serveru ani restart SSH taky ne
+        repeat(3) { try { Nas.seznam(ctx, p(), "$koren/neni"); throw AssertionError() } catch (e: com.jcraft.jsch.SftpException) {} }
+        assertEquals(1, Nas.seznam(ctx, p(), koren).size)
+        if (System.getenv("CI") != null) {
+            ProcessBuilder("sudo", "pkill", "-u", "nastest").start().waitFor(); Thread.sleep(500)
+            assertEquals(1, Nas.seznam(ctx, p(), koren).size)
+        }
+        val k = Nas.zjistiPricinu(ctx, p()); println(k); assertTrue(k.drop(1).all { it.first }); assertTrue(k.last().second.contains("jde otevřít"))
+        val s = Nas.zjistiPricinu(ctx, p("spatne")); println(s.last()); assertFalse(s.last().first); assertTrue(s.last().second.contains("Špatné jméno nebo heslo"))
+        val z = Nas.zjistiPricinu(ctx, p().copy(port = 1)); println(z.last()); assertTrue(z.last().second.contains("odmítá"))
+        Nas.smazat(ctx, p(), listOf(koren to true))
+    }
+
     @Test fun soubory() {
         val koren = Nas.spoj(pripoj(), "zk-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
         fun jmena(c: String = koren) = Nas.seznam(ctx, p(), c).map { it.jmeno }
