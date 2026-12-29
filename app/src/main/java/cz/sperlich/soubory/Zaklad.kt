@@ -95,8 +95,26 @@ object Nastaveni {
         set(v) { _mrizka.value = v; p.edit().putBoolean("mrizka", v).apply() }
     val oblibene: List<String> get() = _oblibene.value
 
-    fun prepniOblibene(f: File) {
-        val c = f.absolutePath
+    /** Naposledy procházené složky, nejnovější první. */
+    val posledni: List<String> get() = _posledni.value
+    private val _posledni = mutableStateOf<List<String>>(emptyList())
+
+    fun navstiveno(c: String) {
+        if (posledni.firstOrNull() == c) return
+        _posledni.value = (listOf(c) + (posledni - c)).take(40)
+        ulozPosledni()
+    }
+
+    fun zapomenPosledni(c: String? = null) {
+        _posledni.value = if (c == null) emptyList() else posledni - c
+        ulozPosledni()
+    }
+
+    private fun ulozPosledni() { p.edit().putString("posledni", JSONArray(posledni).toString()).apply() }
+
+    fun prepniOblibene(f: File) = prepniOblibene(f.absolutePath)
+
+    fun prepniOblibene(c: String) {
         _oblibene.value = if (c in oblibene) oblibene - c else oblibene + c
         p.edit().putString("oblibene", JSONArray(oblibene).toString()).apply()
     }
@@ -108,6 +126,7 @@ object Nastaveni {
         _vzhled.value = runCatching { Vzhled.valueOf(p.getString("vzhled", "SYSTEM")!!) }.getOrDefault(Vzhled.SYSTEM)
         _tapeta.value = p.getBoolean("tapeta", false)
         _mrizka.value = p.getBoolean("mrizka", false)
+        _posledni.value = runCatching { JSONArray(p.getString("posledni", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         _oblibene.value = runCatching { JSONArray(p.getString("oblibene", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
     }
 }

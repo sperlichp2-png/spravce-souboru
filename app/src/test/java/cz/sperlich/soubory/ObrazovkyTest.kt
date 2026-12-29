@@ -165,6 +165,24 @@ class ObrazovkyTest {
         c.onNodeWithText("Tmavý").performClick(); c.waitForIdle(); assertEquals(Vzhled.TMAVY, Nastaveni.vzhled)
     }
 
+    @Test fun menuOblibeneAPosledni() {
+        Nastaveni.zapomenPosledni(); Nastaveni.oblibene.toList().forEach { Nastaveni.prepniOblibene(it) }
+        cz.sperlich.soubory.ui.posledniData = domu()
+        PripojeniUloziste.seznam.size
+        val o = Obr.Slozka(d, "Hlavní úložiště", File(d, "Dokumenty")); ukaz(o); cekej("Smlouvy")
+        c.mainClock.advanceTimeBy(1500); pockej { Nastaveni.posledni.isNotEmpty() }
+        c.onNodeWithText("Smlouvy").performClick(); cekej("Prázdná složka"); c.mainClock.advanceTimeBy(1500); pockej { Nastaveni.posledni.size == 2 }
+        assertEquals(File(d, "Dokumenty/Smlouvy").path, Nastaveni.posledni[0])
+        c.onNodeWithContentDescription("Přidat do oblíbených").performClick(); assertEquals(listOf(File(d, "Dokumenty/Smlouvy").path), Nastaveni.oblibene)
+        Nastaveni.prepniOblibene(File(d, "Dovolená 2026")); Nastaveni.navstiveno("nas:neni:/srv/Filmy")
+        c.runOnUiThread { cz.sperlich.soubory.ui.Menu.otevrit(0) }; cekej("SD karta"); snimek("16-menu")
+        c.onNodeWithContentDescription("Oblíbené").performClick(); cekej("Dovolená 2026"); snimek("17-oblibene")
+        c.onNodeWithContentDescription("Poslední cesty").performClick(); cekej("Vymazat"); cekej("Teď není dostupná"); snimek("18-posledni")
+        c.onNodeWithContentDescription("Oblíbené").performClick(); cekej("Dovolená 2026")
+        c.onNodeWithText("Dovolená 2026").performClick(); cekej("kopie faktury")
+        assertEquals(File(d, "Dovolená 2026"), (Nav.zasobnik.last() as Obr.Slozka).dir)
+    }
+
     @Test fun nasATrezor() {
         ukaz(Obr.NasSeznam); cekej("Zatím žádné připojení"); snimek("15-nas")
     }

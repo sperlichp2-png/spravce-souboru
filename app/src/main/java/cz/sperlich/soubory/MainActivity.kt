@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cz.sperlich.soubory.ui.AplikaceObr
 import cz.sperlich.soubory.ui.ArchivObr
+import cz.sperlich.soubory.ui.BocniMenu
 import cz.sperlich.soubory.ui.DomuObr
 import cz.sperlich.soubory.ui.DvaPanelyObr
 import cz.sperlich.soubory.ui.EditorObr
@@ -254,8 +255,10 @@ internal fun Hlavni() {
         if (Build.VERSION.SDK_INT >= 31) runCatching { okno?.setHideOverlayWindows(tajne) }
     }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
-    AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
-        ObsahObrazovky(cil)
+    BocniMenu(o) {
+        AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
+            ObsahObrazovky(cil)
+        }
     }
     PrubehDialog()
     val zpravy = remember { SnackbarHostState() }

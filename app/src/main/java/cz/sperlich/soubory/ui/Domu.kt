@@ -40,7 +40,7 @@ data class DomuData(
 )
 
 private val stavDomu = LazyListState()
-private var posledniData by mutableStateOf(DomuData())
+internal var posledniData by mutableStateOf(DomuData())
 
 @Composable
 fun DomuObr() {
@@ -70,6 +70,7 @@ fun DomuObsah(d: DomuData) {
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { Menu.otevrit() }) { Icon(Icons.Filled.Menu, "Menu") }
                     Text("Soubory", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                     IconButton(onClick = { Nav.jdi(Obr.Moznosti) }) { Icon(Icons.Filled.Settings, "Nastavení") }
                 }
@@ -109,15 +110,13 @@ fun DomuObsah(d: DomuData) {
                 }
             }
 
-            val oblibene = Nastaveni.oblibene.map { File(it) }
+            val oblibene = Nastaveni.oblibene.map { Cesta(it) }
             if (oblibene.isNotEmpty()) item {
                 Skupina("Oblíbené") {
-                    oblibene.forEach { f ->
-                        RadekMista(Icons.Filled.Star, MaterialTheme.colorScheme.tertiary, f.name, f.parentFile?.name ?: "") {
-                            val sv = d.svazky.firstOrNull { f.path.startsWith(it.cesta.path) }
-                            Nav.jdi(if (sv != null) Obr.Slozka(sv.cesta, sv.nazev, f) else Obr.Slozka(f, f.name))
-                        }
+                    oblibene.take(5).forEach { c ->
+                        RadekMista(Icons.Filled.Star, MaterialTheme.colorScheme.tertiary, c.nazev, c.popis(d.svazky)) { c.otevrit(d.svazky) }
                     }
+                    if (oblibene.size > 5) RadekMista(Icons.Filled.MoreHoriz, MaterialTheme.colorScheme.tertiary, "Všechny oblíbené", "${oblibene.size}") { Menu.otevrit(1) }
                 }
             }
             item {

@@ -1,3 +1,8 @@
+## Boční menu
+- Menu zleva jako ve File Manageru+: úložiště, oblíbené (hvězdička) a poslední cesty (hodiny)
+- Hvězdička nahoře ve složce uloží cestu do oblíbených, funguje i pro složky na NAS
+- Poslední cesty si pamatují 40 naposledy procházených složek, jdou vymazat
+
 ## Oprava připojení k NAS
 - Po přerušeném přenosu nebo výpadku se aplikace k NAS zase připojí; dřív zůstala viset na rozbitém spojení
 - Tlačítko „Zjistit příčinu“ projde připojení krok za krokem a řekne, kde vázne

@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -213,12 +212,14 @@ fun NasObr(o: Obr.Nas) {
         )
     }
     val skryte = Nastaveni.skryte
+    ZapisCestu(o.dir?.takeIf { it != "/" && it != o.domov && chybaDomov == null }?.let { Cesta.nas(o.p.id, it) })
 
     LaunchedEffect(obnova) {
-        if (o.dir == null) {
+        // Z oblíbených se otevírá rovnou konkrétní složka, výchozí složku je ale potřeba znát taky.
+        if (o.domov == null) {
             chybaDomov = null
             val d = withContext(Dispatchers.IO) { runCatching { Nas.domov(ctx, o.p) } }
-            d.onSuccess { o.domov = it; o.dir = it }.onFailure {
+            d.onSuccess { o.domov = it; if (o.dir == null) o.dir = it }.onFailure {
                 chybaDomov = chybaText(it)
                 if (it is NeznamyServer) neznamy = it
             }
@@ -255,9 +256,7 @@ fun NasObr(o: Obr.Nas) {
         topBar = {
             Column {
             if (vybrane.isEmpty()) Lista(o.p.nazev, misto?.let { "${velikost(it.first)} volných z ${velikost(it.second)}" } ?: if (o.dir == null) "Připojuji…" else null) {
-                IconButton(onClick = { o.dir?.let { if (it != "/") o.dir = Nas.rodic(it) } }) {
-                    Icon(Icons.Filled.ArrowUpward, "O úroveň výš")
-                }
+                o.dir?.takeIf { it != "/" }?.let { Hvezdicka(Cesta.nas(o.p.id, it)) }
                 IconButton(onClick = { obnova++ }) { Icon(Icons.Filled.Refresh, "Obnovit") }
                 RazeniNas { dialog = "nova" }
             } else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vysledek?.seznam?.let { vybrane.addAll(it) } }) {}
@@ -293,6 +292,12 @@ fun NasObr(o: Obr.Nas) {
                 Akce(Icons.Filled.Delete, "Smazat") { dialog = "smazat" },
             ), if (vybrane.size != 1) null else { zavri ->
                 DropdownMenuItem(text = { Text("Přejmenovat") }, onClick = { zavri(); dialog = "prejmenovat" })
+                vybrane.firstOrNull()?.takeIf { it.slozka }?.let { x ->
+                    val c = Cesta.nas(o.p.id, x.cesta)
+                    DropdownMenuItem(text = { Text(if (c in Nastaveni.oblibene) "Odebrat z oblíbených" else "Přidat do oblíbených") }, onClick = {
+                        zavri(); Nastaveni.prepniOblibene(c); vybrane.clear()
+                    })
+                }
                 if (vybrane.firstOrNull()?.slozka == true) DropdownMenuItem(text = { Text("Zamknout složku") }, onClick = {
                     zavri()
                     val m = Misto.Vzd(o.p, vybrane[0].cesta)

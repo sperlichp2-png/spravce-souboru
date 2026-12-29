@@ -112,6 +112,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     val vybrane = o.vybrane
     val vlozit = rememberVlozit(o.dir)
     Hlidac(o.dir) { obnova++ }
+    ZapisCestu(o.dir.takeIf { it != o.koren }?.absolutePath)
 
     fun jdi(d: File) { o.posledni[o.dir.absolutePath] = o.stav.firstVisibleItemIndex; o.dir = d }
     LaunchedEffect(o.dir, r != null) {
@@ -151,16 +152,19 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
                     if (druhy == null) IconButton(onClick = { Nav.jdi(Obr.Hledani(o.dir, if (o.dir == o.koren) o.nazev else o.dir.name)) }) {
                         Icon(Icons.Filled.Search, "Hledat v této složce")
                     }
-                    IconButton(onClick = { Nastaveni.mrizka = !mrizka }) {
-                        Icon(if (mrizka) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, if (mrizka) "Zobrazit jako seznam" else "Zobrazit jako mřížku")
-                    }
+                    if (o.dir != o.koren) Hvezdicka(o.dir.absolutePath)
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Další") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (mrizka) "Zobrazit jako seznam" else "Zobrazit jako mřížku") },
+                                leadingIcon = { Icon(if (mrizka) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, null) },
+                                onClick = { menu = false; Nastaveni.mrizka = !mrizka }
+                            )
+                            HorizontalDivider()
                             PolozkyRazeni { menu = false }
                             HorizontalDivider()
-                            val ma = o.dir.absolutePath in Nastaveni.oblibene
-                            DropdownMenuItem(text = { Text(if (ma) "Odebrat z oblíbených" else "Přidat do oblíbených") }, onClick = { menu = false; Nastaveni.prepniOblibene(o.dir) })
+                            DropdownMenuItem(text = { Text("Oblíbené a poslední cesty") }, onClick = { menu = false; Menu.otevrit(1) })
                             if (druhy == null) DropdownMenuItem(text = { Text("Dva panely") }, onClick = {
                                 menu = false; Nav.jdi(Obr.DvaPanely(Obr.Slozka(o.koren, o.nazev, o.dir), Obr.Slozka(o.koren, o.nazev)))
                             })
