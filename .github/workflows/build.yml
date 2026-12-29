@@ -16,7 +16,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with: { cache-read-only: false }
       - name: Stahnout knihovny
         # Maven Central obcas docasne odmita, proto opakovani.
