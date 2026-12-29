@@ -138,8 +138,8 @@ class ObrazovkyTest {
     }
 
     @Test fun archiv() {
-        ukaz(Obr.Archiv(File(d, "Archiv.zip"))); c.waitForIdle(); Thread.sleep(1500); shadowOf(Looper.getMainLooper()).idle(); snimek("10-archiv"); cekej("Rozbalit do složky")
-        c.onNodeWithText("Rozbalit do složky").performClick()
+        ukaz(Obr.Archiv(File(d, "Archiv.zip"))); cekej("kopie faktury"); snimek("10-archiv")
+        c.onNodeWithContentDescription("Rozbalit do složky").performClick()
         pockej { File(d, "Archiv/Poznámky.txt").exists() }
     }
 

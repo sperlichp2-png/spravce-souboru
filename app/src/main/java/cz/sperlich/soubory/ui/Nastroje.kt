@@ -343,7 +343,7 @@ fun ArchivObr(o: Obr.Archiv) {
                         if (d != null) { Nav.zasobnik.remove(o); Nav.jdi(Obr.Slozka(d, d.name)) }
                     }
                 },
-                icon = { Icon(Icons.Filled.Unarchive, null) }, text = { Text("Rozbalit do složky") }
+                icon = { Icon(Icons.Filled.Unarchive, "Rozbalit do složky") }, text = { Text("Rozbalit do složky") }
             )
         }
     ) { pad ->

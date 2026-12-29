@@ -160,10 +160,11 @@ fun IkonaDruhu(d: Druh, modifier: Modifier = Modifier, velka: Boolean = false) {
 @Composable
 fun NahledSouboru(f: File, d: Druh, modifier: Modifier = Modifier.size(44.dp), velka: Boolean = false) {
     if (d == Druh.OBRAZEK || d == Druh.VIDEO) {
-        AsyncImage(
-            model = f, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = modifier.clip(RoundedCornerShape(12.dp)).background(barvaDruhu(d).copy(alpha = 0.15f))
-        )
+        // Ikona pod náhledem je vidět, než se načte, nebo když ho soubor nemá.
+        Box(modifier.clip(RoundedCornerShape(12.dp))) {
+            IkonaDruhu(d, Modifier.fillMaxSize(), velka)
+            AsyncImage(model = f, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
     } else IkonaDruhu(d, modifier, velka)
 }
 
