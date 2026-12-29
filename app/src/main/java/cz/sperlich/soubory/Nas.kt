@@ -173,7 +173,7 @@ object Nas {
         val j = JSch()
         j.setKnownHosts(kh.absolutePath)
         val s = j.getSession(p.uzivatel, p.host, p.port)
-        s.setPassword(p.heslo)
+        s.setPassword(p.heslo.toByteArray())
         val adresa = if (p.port == 22) p.host else "[${p.host}]:${p.port}"
         val znamy = j.hostKeyRepository.getHostKey(adresa, null)?.isNotEmpty() == true
         val info = Info(p.heslo, znamy, potvrzene[p.id])

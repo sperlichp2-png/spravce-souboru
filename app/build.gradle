@@ -58,7 +58,9 @@ android {
         textReport true
         disable 'GradleDependency', 'AndroidGradlePluginVersion', 'OldTargetApi'
         // Aplikace je správce souborů mimo Google Play, bez těchhle oprávnění nemá smysl.
-        disable 'ScopedStorage', 'QueryAllPackagesPermission', 'AllFilesAccessPolicy', 'RequestInstallPackagesPolicy'
+        disable 'ScopedStorage', 'QueryAllPackagesPermission'
+        // Planý poplach: kontrola nerozumí přiřazení uvnitř withContext.
+        disable 'ProduceStateDoesNotAssignValue'
         fatal 'AllowBackup', 'HardcodedDebugMode', 'SetWorldReadable', 'SetWorldWritable', 'TrustAllX509TrustManager', 'BadHostnameVerifier',
                 'GetInstance', 'UnspecifiedRegisterReceiverFlag', 'UnsafeIntentLaunch', 'ExportedService', 'ExportedReceiver', 'ExportedContentProvider',
                 'LaunchActivityFromNotification', 'MutableImplicitPendingIntent', 'InsecureBaseConfiguration', 'UnsafeDynamicallyLoadedCode'
@@ -67,7 +69,10 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
+                dependsOn 'robolectricSoubory'
                 systemProperty 'robolectric.graphicsMode', 'NATIVE'
+                systemProperty 'robolectric.offline', 'true'
+                systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('robolectric').get().asFile.path
                 maxHeapSize = '2g'
                 testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams = true }
             }
@@ -80,7 +85,15 @@ android {
     }
 }
 
+// Android pro testy stahuje Gradle (má mezipaměť), ne každý běh testů znovu.
+configurations { robolectricAndroid { transitive = false } }
+tasks.register('robolectricSoubory', Copy) {
+    from configurations.robolectricAndroid
+    into layout.buildDirectory.dir('robolectric')
+}
+
 dependencies {
+    robolectricAndroid 'org.robolectric:android-all-instrumented:14-robolectric-10818077-i7'
     implementation platform('androidx.compose:compose-bom:2024.09.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'

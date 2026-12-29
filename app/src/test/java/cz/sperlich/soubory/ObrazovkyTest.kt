@@ -63,6 +63,10 @@ class ObrazovkyTest {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         c.runOnUiThread { v.draw(Canvas(b)) }
         val f = File("build/snimky").apply { mkdirs() }
+        // Zmenšená kopie do záznamu běhu, ať jde prohlédnout i bez stahování.
+        val m = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+        val bo = java.io.ByteArrayOutputStream().also { m.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+        java.util.Base64.getEncoder().encodeToString(bo).chunked(4000).forEach { println("SNIMEK $jmeno $it") }
         File(f, "$jmeno.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
