@@ -180,6 +180,8 @@ object Nas {
         s.userInfo = info
         s.setConfig("StrictHostKeyChecking", "ask")
         s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+        // Špatné heslo nezkoušet pořád dokola, server by mohl telefon zablokovat.
+        s.setConfig("MaxAuthTries", "2")
         s.setServerAliveInterval(20000)
         try {
             s.connect(15000)

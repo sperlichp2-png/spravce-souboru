@@ -54,7 +54,7 @@ suspend fun <T> sPrubehem(ctx: Context, text: String, blok: suspend () -> T): T?
 fun chybaText(e: Throwable): String {
     val m = e.message ?: e.javaClass.simpleName
     return when {
-        m.contains("Auth fail", true) || m.contains("Auth cancel", true) -> "Špatné jméno nebo heslo k NAS"
+        m.contains("Auth fail", true) || m.contains("Auth cancel", true) || m.contains("authentication failures", true) -> "Špatné jméno nebo heslo k NAS"
         e is NeznamyServer -> m
         m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->
             "Server se hlásí jiným klíčem než dřív, může to být podvrh. Pokud jsi NAS přeinstaloval, dej v úpravě připojení „Zapomenout klíč serveru“."
