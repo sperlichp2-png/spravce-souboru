@@ -246,7 +246,7 @@ internal fun Hlavni() {
         val f = android.view.WindowManager.LayoutParams.FLAG_SECURE
         if (tajne) okno?.addFlags(f) else okno?.clearFlags(f)
         // Cizí okno přes obrazovku by mohlo odchytit klepnutí nebo napodobit pole na kód.
-        if (Build.VERSION.SDK_INT >= 31) okno?.setHideOverlayWindows(tajne)
+        if (Build.VERSION.SDK_INT >= 31) runCatching { okno?.setHideOverlayWindows(tajne) }
     }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
     AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
