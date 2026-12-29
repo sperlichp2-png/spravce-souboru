@@ -92,12 +92,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun IkonaZamku(modifier: Modifier = Modifier) {
+fun IkonaZamku(modifier: Modifier = Modifier, velka: Boolean = false) {
     val b = MaterialTheme.colorScheme.primary
     Box(
         modifier.clip(RoundedCornerShape(10.dp)).background(b.copy(alpha = 0.15f)),
         contentAlignment = Alignment.Center
-    ) { Icon(Icons.Filled.Lock, null, tint = b, modifier = Modifier.size(26.dp)) }
+    ) { Icon(Icons.Filled.Lock, null, tint = b, modifier = Modifier.size(if (velka) 44.dp else 26.dp)) }
 }
 
 /** Co se o složce zjistilo před odemčením. */

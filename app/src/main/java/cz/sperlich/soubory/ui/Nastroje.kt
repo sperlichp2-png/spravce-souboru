@@ -342,12 +342,16 @@ fun ArchivObr(o: Obr.Archiv) {
             )
         }
     ) { pad ->
+        // Vše z jednoho čtení stavu; jinak by se mohl sejít starý seznam s novým výsledkem.
+        val v = data
+        val chyba = v?.exceptionOrNull()
+        val sez = v?.getOrNull()
         when {
-            data == null -> Nacitani(pad)
-            l == null -> Prazdne(pad, chybaText(data!!.exceptionOrNull()!!))
-            l.isEmpty() -> Prazdne(pad, "Archiv je prázdný")
+            chyba != null -> Prazdne(pad, chybaText(chyba))
+            sez == null -> Nacitani(pad)
+            sez.isEmpty() -> Prazdne(pad, "Archiv je prázdný")
             else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(l.filter { !it.slozka }) { p ->
+                items(sez.filter { !it.slozka }) { p ->
                     val jm = p.cesta.substringAfterLast('/')
                     val dir = p.cesta.substringBeforeLast('/', "")
                     RadekSouboru(jm, velikost(p.velikost) + if (dir.isEmpty()) "" else " • $dir", false, {}, {}) { IkonaDruhu(druhJmena(jm), Modifier.fillMaxSize()) }

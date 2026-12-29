@@ -255,7 +255,7 @@ private fun Bunka(x: Radek, vybrano: Boolean, klik: () -> Unit, dlouze: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
-            if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true)
+            if (x.zamek) IkonaZamku(Modifier.fillMaxSize(), velka = true) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true)
             if (vybrano) Icon(Icons.Filled.CheckCircle, "Vybráno", Modifier.align(Alignment.TopEnd).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Text(

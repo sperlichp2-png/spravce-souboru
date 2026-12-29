@@ -172,7 +172,7 @@ fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = fa
 
     SpodniAkce(
         listOf(
-            Akce(Icons.Filled.ContentCopy, if (druhy != null) "Vedle" else "Kopírovat") { doSchranky(false) },
+            Akce(Icons.Filled.ContentCopy, "Kopírovat") { doSchranky(false) },
             Akce(if (druhy != null) Icons.AutoMirrored.Filled.DriveFileMove else Icons.Filled.ContentCut, "Přesunout") { doSchranky(true) },
             Akce(Icons.Filled.Delete, "Smazat") {
                 if (vybrane.any { File(it, Zamek.SLOZKA).isDirectory }) dialog = "zamcena" else smazat()

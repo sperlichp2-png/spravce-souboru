@@ -3,6 +3,8 @@ package cz.sperlich.soubory
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.Looper
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +28,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -40,6 +43,9 @@ class ObrazovkyTest {
     private lateinit var d: File
 
     @Before fun priprav() {
+        shadowOf(MimeTypeMap.getSingleton()).apply {
+            addExtensionMimeTypeMapping("jpg", "image/jpeg"); addExtensionMimeTypeMapping("mp4", "video/mp4"); addExtensionMimeTypeMapping("pdf", "application/pdf")
+        }
         Nav.zasobnik.clear(); Nav.zasobnik.add(Obr.Domu); Schranka.vycistit()
         Nastaveni.vzhled = Vzhled.SVETLY; Nastaveni.mrizka = false; Nastaveni.razeni = Razeni.NAZEV; Nastaveni.skryte = false
         d = tmp.newFolder("Úložiště")
@@ -77,6 +83,8 @@ class ObrazovkyTest {
 
     private fun cekej(text: String) = c.waitUntil(15_000) { c.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    private fun pockej(podminka: () -> Boolean) = c.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); podminka() }
+
     private fun domu() = DomuData(
         listOf(Svazek("Hlavní úložiště", d, 256_000_000_000, 91_000_000_000, false), Svazek("SD karta", File(d, "Hudba"), 128_000_000_000, 80_000_000_000, true)),
         listOf(Druh.OBRAZEK to 38_000_000_000, Druh.VIDEO to 61_000_000_000, Druh.AUDIO to 6_000_000_000, Druh.DOKUMENT to 2_500_000_000),
@@ -107,7 +115,7 @@ class ObrazovkyTest {
         c.onNodeWithText("Kopírovat").performClick()
         c.onNodeWithText("Hudba").performClick(); cekej("Prázdná složka")
         c.onNodeWithText("Vložit sem").performClick()
-        c.waitUntil(15_000) { File(d, "Hudba/Poznámky.txt").exists() }
+        pockej { File(d, "Hudba/Poznámky.txt").exists() }
         assertTrue(File(d, "Poznámky.txt").exists())
     }
 
@@ -132,14 +140,14 @@ class ObrazovkyTest {
     @Test fun archiv() {
         ukaz(Obr.Archiv(File(d, "Archiv.zip"))); cekej("Rozbalit do složky"); snimek("10-archiv")
         c.onNodeWithText("Rozbalit do složky").performClick()
-        c.waitUntil(15_000) { File(d, "Archiv/Poznámky.txt").exists() }
+        pockej { File(d, "Archiv/Poznámky.txt").exists() }
     }
 
     @Test fun editor() {
         ukaz(Obr.Editor(File(d, "Poznámky.txt"))); cekej("mléko")
         c.onNode(hasSetTextAction()).performTextInput("Pondělí\n"); cekej("Neuloženo"); snimek("11-editor")
         c.onNodeWithContentDescription("Uložit").performClick()
-        c.waitUntil(15_000) { File(d, "Poznámky.txt").readText().contains("Pondělí") }
+        pockej { File(d, "Poznámky.txt").readText().contains("Pondělí") }
     }
 
     @Test @Config(qualifiers = "cs-w891dp-h411dp-xhdpi") fun dvaPanely() {
