@@ -17,8 +17,14 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with: { cache-read-only: false }
+      - name: Stahnout knihovny
+        # Maven Central obcas docasne odmita, proto opakovani.
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3 4 5; do ./gradlew robolectricSoubory compileDebugUnitTestKotlin && exit 0; sleep $((i * 30)); done; exit 1
       - name: Testy
-        run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --stacktrace
       - name: Bezpecnostni kontrola (lint)
         if: always()
         run: ./gradlew lintRelease --stacktrace
@@ -58,7 +64,7 @@ jobs:
           (umask 077; printf '%s' "${PODPIS#*:}" | base64 -d > "$PODPIS_SOUBOR")
           unset PODPIS
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          for i in 1 2 3 4; do ./gradlew assembleRelease --no-daemon --stacktrace && exit 0; sleep $((i * 30)); done; exit 1
       - name: Overit podpis
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
