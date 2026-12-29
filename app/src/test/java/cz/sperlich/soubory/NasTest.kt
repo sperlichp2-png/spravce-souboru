@@ -1,0 +1,75 @@
+package cz.sperlich.soubory
+
+import android.content.Context
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+
+/** Proti skutečnému OpenSSH serveru (na GitHubu ho připraví workflow). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class NasTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val ctx: Context get() = RuntimeEnvironment.getApplication()
+    private val heslo = System.getenv("NAS_TEST_HESLO").orEmpty()
+    private fun p(h: String = heslo, id: String = "x") = Pripojeni(id, "Test", "127.0.0.1", 22, "nastest", h, "")
+
+    private fun pripoj(): String {
+        try { Nas.domov(ctx, p()) } catch (e: NeznamyServer) {
+            assertTrue(e.otisk, e.otisk.startsWith("SHA256:"))
+            Nas.potvrdit("x", e.otisk)
+        }
+        return Nas.domov(ctx, p())
+    }
+
+    @Before fun priprav() { assumeTrue(heslo.isNotEmpty()); Prubeh.zruseno = false; Nastaveni.skryte = false; Nastaveni.razeni = Razeni.NAZEV; Nas.odpojit("x"); File(ctx.filesDir, "known_hosts").delete() }
+
+    @Test fun neznamyServerBezPotvrzeniNeprojde() {
+        repeat(2) { try { Nas.domov(ctx, p()); throw AssertionError("připojil se bez potvrzení") } catch (e: NeznamyServer) {} }
+        Nas.potvrdit("x", "SHA256:podvrh")
+        try { Nas.domov(ctx, p()); throw AssertionError("přijal jiný otisk") } catch (e: NeznamyServer) {}
+        pripoj(); Nas.odpojit("x"); assertTrue("podruhé už bez dotazu", Nas.domov(ctx, p()).isNotEmpty())
+        try { Nas.domov(ctx, p("spatne", "y")); throw AssertionError() } catch (e: Exception) { assertEquals("Špatné jméno nebo heslo k NAS", chybaText(e)) }
+    }
+
+    @Test fun soubory() {
+        val koren = Nas.spoj(pripoj(), "zk-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
+        fun jmena(c: String = koren) = Nas.seznam(ctx, p(), c).map { it.jmeno }
+        val l = tmp.newFolder("žluťoučký [1]"); File(l, "a.txt").writeText("kůň"); File(l, "v.bin").writeBytes(ByteArray(3_000_000) { (it * 7).toByte() })
+        Nas.nahrat(ctx, p(), listOf(l), koren); Nas.nahrat(ctx, p(), listOf(l), koren)
+        assertEquals(setOf("žluťoučký [1]", "žluťoučký [1] (1)"), jmena().toSet())
+        // Kopie v rámci NAS
+        Nas.kopirovatVzdalene(ctx, p(), listOf("$koren/žluťoučký [1]" to true), p(), "$koren/žluťoučký [1] (1)", false)
+        val d = Nas.stahnout(ctx, p(), listOf("$koren/žluťoučký [1] (1)/žluťoučký [1]" to true), tmp.newFolder()).single()
+        assertEquals("kůň", File(d, "a.txt").readText()); assertTrue(File(d, "v.bin").readBytes().contentEquals(File(l, "v.bin").readBytes()))
+        try { Nas.kopirovatVzdalene(ctx, p(), listOf("$koren/žluťoučký [1]" to true), p(), "$koren/žluťoučký [1]", true); throw AssertionError() } catch (e: IOException) {}
+        // Hvězdička ve jménu smí smazat jen sebe
+        listOf("a*.txt", "a1.txt", "a2.txt").forEach { Nas.nahrat(ctx, p(), listOf(tmp.newFile().let { f -> File(tmp.newFolder(), it).also { c -> f.copyTo(c) } }), koren) }
+        Nas.smazat(ctx, p(), listOf("$koren/a*.txt" to false)); assertTrue(jmena().containsAll(listOf("a1.txt", "a2.txt"))); assertFalse("a*.txt" in jmena())
+        try { Nas.prejmenovat(ctx, p(), "$koren/a1.txt", "a2.txt"); throw AssertionError() } catch (e: IOException) {}
+        // Smazání odkazu na složku nesmí sáhnout na její obsah
+        val ch = Nas.noveSpojeni(ctx, p()); ch.symlink("$koren/žluťoučký [1]", "$koren/odkaz"); ch.session.disconnect()
+        assertTrue(Nas.seznam(ctx, p(), koren).first { it.jmeno == "odkaz" }.slozka)
+        Nas.smazat(ctx, p(), listOf("$koren/odkaz" to true)); assertEquals(listOf("a.txt", "v.bin"), jmena("$koren/žluťoučký [1]"))
+        // Zamčená složka na NAS celým kolem
+        Nas.nahrat(ctx, p(), listOf(l), koren.let { Nas.novaSlozka(ctx, p(), it, "Zámek"); "$it/Zámek" })
+        val s = SftpSklad("$koren/Zámek") { Nas.noveSpojeni(ctx, p()) }
+        val (z, _) = Zamek.zaloz(s, "tri slova kun", ByteArray(3)); z.zasifrujVolne { _, _ -> }; assertTrue(z.smazOriginaly { _, _ -> }.chyby.isEmpty())
+        assertEquals(setOf(Zamek.SLOZKA, Zamek.STRANKA), jmena("$koren/Zámek").toSet())
+        assertTrue(Zamek.odemkni(s, "tri slova kun")!!.zrus { _, _ -> }.chyby.isEmpty()); s.zavri()
+        assertEquals(listOf("a.txt", "v.bin"), jmena("$koren/Zámek/žluťoučký [1]"))
+        assertTrue(Nas.misto(ctx, p(), koren)!!.first > 0)
+        Nas.smazat(ctx, p(), listOf(koren to true)); assertFalse(koren.substringAfterLast('/') in jmena(Nas.rodic(koren)))
+    }
+}

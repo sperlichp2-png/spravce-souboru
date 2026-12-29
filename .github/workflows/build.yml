@@ -23,6 +23,14 @@ jobs:
         run: |
           chmod +x gradlew
           for i in 1 2 3 4 5; do ./gradlew robolectricSoubory compileDebugUnitTestKotlin && exit 0; sleep $((i * 30)); done; exit 1
+      - name: Zkusebni SSH server
+        run: |
+          sudo apt-get install -y -q openssh-server >/dev/null
+          H=$(openssl rand -hex 16); echo "::add-mask::$H"
+          sudo useradd -m -s /bin/bash nastest; echo "nastest:$H" | sudo chpasswd
+          printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication yes\nListenAddress 127.0.0.1\n' | sudo tee /etc/ssh/sshd_config.d/00-test.conf >/dev/null
+          sudo mkdir -p /run/sshd; sudo systemctl restart ssh || sudo /usr/sbin/sshd
+          echo "NAS_TEST_HESLO=$H" >> "$GITHUB_ENV"
       - name: Testy
         run: ./gradlew testDebugUnitTest --stacktrace
       - name: Bezpecnostni kontrola (lint)
