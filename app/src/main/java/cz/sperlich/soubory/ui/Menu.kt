@@ -3,12 +3,21 @@
 package cz.sperlich.soubory.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.StarBorder
@@ -19,13 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.sperlich.soubory.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -93,26 +102,44 @@ fun Hvezdicka(klic: String) {
 
 object Menu {
     var zalozka by mutableIntStateOf(0)
-    internal var pozadavek by mutableIntStateOf(0)
-    fun otevrit(z: Int = zalozka) { zalozka = z; pozadavek++ }
+    var otevrene by mutableStateOf(false)
+        private set
+
+    fun otevrit(z: Int = zalozka) { zalozka = z; otevrene = true }
+    fun zavrit() { otevrene = false }
 }
 
-/** Vysouvací menu zleva: úložiště, oblíbené, poslední cesty. */
+/** Vysouvací menu zleva: úložiště, oblíbené, poslední cesty. Zavřené se vůbec nevykresluje, takže nemůže nic překrýt. */
 @Composable
 fun BocniMenu(o: Obr, obsah: @Composable () -> Unit) {
-    val stav = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-    var videno by remember { mutableIntStateOf(Menu.pozadavek) }
-    LaunchedEffect(Menu.pozadavek) { if (Menu.pozadavek != videno) { videno = Menu.pozadavek; stav.open() } }
-    val zavri: () -> Unit = { scope.launch { stav.close() } }
-    ModalNavigationDrawer(
-        drawerState = stav,
-        // Jinde by tažení do strany kolidovalo s listováním fotkami a panely.
-        gesturesEnabled = stav.isOpen || o is Obr.Domu || o is Obr.Slozka || o is Obr.Nas,
-        drawerContent = { ModalDrawerSheet(Modifier.widthIn(max = 330.dp)) { ObsahMenu(o, zavri) } }
+    // Jinde by tažení do strany kolidovalo s listováním fotkami a panely.
+    val tahem = o is Obr.Domu || o is Obr.Slozka || o is Obr.Nas
+    Box(
+        Modifier.fillMaxSize().then(if (!tahem) Modifier else Modifier.pointerInput(Unit) {
+            var odKraje = false
+            var posun = 0f
+            detectHorizontalDragGestures(onDragStart = { odKraje = it.x < 48.dp.toPx(); posun = 0f }) { _, dx ->
+                posun += dx
+                if (odKraje && posun > 40.dp.toPx()) { odKraje = false; Menu.otevrit() }
+            }
+        })
     ) {
         obsah()
-        BackHandler(stav.isOpen) { zavri() }
+        AnimatedVisibility(Menu.otevrene, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .4f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Zavřít menu") { Menu.zavrit() })
+        }
+        AnimatedVisibility(Menu.otevrene, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+            Surface(
+                Modifier.fillMaxHeight().fillMaxWidth(.84f).widthIn(max = 360.dp).pointerInput(Unit) {
+                    var posun = 0f
+                    detectHorizontalDragGestures(onDragStart = { posun = 0f }) { _, dx -> posun += dx; if (posun < -40.dp.toPx()) Menu.zavrit() }
+                },
+                shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))) { ObsahMenu(o) { Menu.zavrit() } }
+            }
+        }
+        BackHandler(Menu.otevrene) { Menu.zavrit() }
     }
 }
 

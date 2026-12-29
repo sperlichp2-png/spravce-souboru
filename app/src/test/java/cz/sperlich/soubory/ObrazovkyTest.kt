@@ -181,6 +181,10 @@ class ObrazovkyTest {
         c.onNodeWithContentDescription("Oblíbené").performClick(); cekej("Dovolená 2026")
         c.onNodeWithText("Dovolená 2026").performClick(); cekej("kopie faktury")
         assertEquals(File(d, "Dovolená 2026"), (Nav.zasobnik.last() as Obr.Slozka).dir)
+        // Zavřené menu nesmí nic překrývat a tahem od kraje se zase otevře
+        pockej { c.onAllNodesWithText("SD karta").fetchSemanticsNodes().isEmpty() }
+        c.onRoot().performTouchInput { swipeRight(startX = 5f, endX = width * .7f) }; c.waitForIdle()
+        assertTrue(cz.sperlich.soubory.ui.Menu.otevrene); c.runOnUiThread { cz.sperlich.soubory.ui.Menu.zavrit() }
     }
 
     @Test fun nasATrezor() {
