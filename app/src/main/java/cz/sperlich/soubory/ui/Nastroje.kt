@@ -323,8 +323,13 @@ private fun Duplicity(o: Obr.Rozbor) {
 @Composable
 fun ArchivObr(o: Obr.Archiv) {
     val ctx = LocalContext.current
-    val data by produceState<Result<List<PolArchivu>>?>(null, o.f) { value = withContext(Dispatchers.IO) { runCatching { Archiv.seznam(o.f) } } }
-    val l = data?.getOrNull()
+    var l by remember { mutableStateOf<List<PolArchivu>?>(null) }
+    var chyba by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(o.f) {
+        withContext(Dispatchers.IO) {
+            try { l = Archiv.seznam(o.f) } catch (e: Exception) { chyba = chybaText(e) }
+        }
+    }
     Scaffold(
         topBar = { Lista(o.f.name, l?.let { "Souborů: ${it.count { p -> !p.slozka }} • rozbalené ${velikost(it.sumOf { p -> p.velikost })}" }) },
         floatingActionButton = {
@@ -342,12 +347,10 @@ fun ArchivObr(o: Obr.Archiv) {
             )
         }
     ) { pad ->
-        // Vše z jednoho čtení stavu; jinak by se mohl sejít starý seznam s novým výsledkem.
-        val v = data
-        val chyba = v?.exceptionOrNull()
-        val sez = v?.getOrNull()
+        val sez = l
+        val ch = chyba
         when {
-            chyba != null -> Prazdne(pad, chybaText(chyba))
+            ch != null -> Prazdne(pad, ch)
             sez == null -> Nacitani(pad)
             sez.isEmpty() -> Prazdne(pad, "Archiv je prázdný")
             else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {

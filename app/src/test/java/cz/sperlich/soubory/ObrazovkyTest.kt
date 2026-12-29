@@ -81,7 +81,7 @@ class ObrazovkyTest {
         c.setContent { Tema { Surface { Hlavni() } } }
     }
 
-    private fun cekej(text: String) = c.waitUntil(15_000) { c.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun cekej(text: String) = pockej { c.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     private fun pockej(podminka: () -> Boolean) = c.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); podminka() }
 
@@ -138,7 +138,7 @@ class ObrazovkyTest {
     }
 
     @Test fun archiv() {
-        ukaz(Obr.Archiv(File(d, "Archiv.zip"))); cekej("Rozbalit do složky"); snimek("10-archiv")
+        ukaz(Obr.Archiv(File(d, "Archiv.zip"))); c.waitForIdle(); Thread.sleep(1500); shadowOf(Looper.getMainLooper()).idle(); snimek("10-archiv"); cekej("Rozbalit do složky")
         c.onNodeWithText("Rozbalit do složky").performClick()
         pockej { File(d, "Archiv/Poznámky.txt").exists() }
     }
