@@ -9,6 +9,12 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Testovací balíky Robolectric jsou velké a Maven Central je omezuje; tohle je jeho zrcadlo u Googlu.
+        // Platí jen pro org.robolectric, který se do aplikace nedostane.
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+            content { includeGroup 'org.robolectric' }
+        }
         mavenCentral()
     }
 }
