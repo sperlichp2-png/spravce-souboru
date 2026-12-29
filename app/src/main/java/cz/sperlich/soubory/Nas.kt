@@ -242,6 +242,8 @@ object Nas {
         } catch (e: Exception) {
             if (spojeniVPoradku(e)) throw e
             odpojit(p.id)
+            // Knihovna zrušení uživatelem zabalí do vlastní chyby.
+            generateSequence<Throwable>(e) { it.cause }.take(10).firstOrNull { it is Zruseno }?.let { throw it }
             if (!opakovat) throw e
             blok(kanal(ctx, p))
         }
