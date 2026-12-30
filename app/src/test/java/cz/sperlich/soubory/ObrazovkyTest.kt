@@ -110,15 +110,32 @@ class ObrazovkyTest {
         c.onNodeWithText("Dokumenty").performClick(); cekej("Smlouvy"); snimek("04-podslozka")
         c.onNodeWithText("Hlavní úložiště").performClick(); cekej("Faktura leden")
         c.onNodeWithText("Dokumenty").performTouchInput { longClick() }
+        cekej("Přesunout do trezoru"); c.onNodeWithText("Zamknout složku").assertExists(); c.onNodeWithText("Vybrat další položky").performClick()
+        pockej { c.onAllNodesWithText("Přesunout do trezoru").fetchSemanticsNodes().isEmpty() }
         c.onNodeWithText("Hudba").performTouchInput { longClick() }
         c.waitForIdle(); assertEquals(3, o.vybrane.size); snimek("05-vyber")
         c.onNodeWithContentDescription("Zrušit výběr").performClick()
-        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Vybrat další položky")
+        c.onNodeWithText("Vybrat další položky").performClick(); pockej { c.onAllNodesWithText("Kopírovat").fetchSemanticsNodes().size == 1 }
         c.onNodeWithText("Kopírovat").performClick()
         c.onNodeWithText("Hudba").performClick(); cekej("Prázdná složka")
         c.onNodeWithText("Vložit sem").performClick()
         pockej { File(d, "Hudba/Poznámky.txt").exists() }
         assertTrue(File(d, "Poznámky.txt").exists())
+    }
+
+    @Test fun podrzeniNabidneTrezor() {
+        val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o); cekej("Faktura leden")
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Přesunout do trezoru")
+        runCatching {
+            val v = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b)); println("NABIDKA ${v.width}x${v.height}")
+        }
+        c.onNodeWithText("Přesunout do trezoru").performClick(); c.waitForIdle()
+        assertTrue(Nav.zasobnik.last() is Obr.Trezor); assertEquals(0, o.vybrane.size)
+        assertEquals(listOf(File(d, "Poznámky.txt")), Trezor.cekajici)
+        // Dokud není trezor odemčený, originál zůstává
+        assertTrue(File(d, "Poznámky.txt").exists()); Trezor.cekajici = emptyList()
     }
 
     @Test fun mrizkaTmava() {

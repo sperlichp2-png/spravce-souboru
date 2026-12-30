@@ -251,6 +251,7 @@ private fun ObsahTrezoru() {
         when {
             nesmazano == null -> {}
             nesmazano > 0 -> zprava(ctx, "Zašifrováno, ale $nesmazano originálů se nepodařilo smazat")
+            f.any { it.extension.isNotEmpty() && jeMedium(it.name) } -> zprava(ctx, "Přesunuto do trezoru. Pokud fotku předtím zálohoval OneDrive nebo Fotky Google, kopie v cloudu zůstala, smaž ji tam.")
             else -> zprava(ctx, "Přesunuto do trezoru")
         }
     }

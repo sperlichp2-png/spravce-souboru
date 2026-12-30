@@ -183,7 +183,7 @@ fun RozborObr(o: Obr.Rozbor) {
                 }
             }
         },
-        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }) }
+        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }, nabidka = false) }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (o.zalozka) {

@@ -1,6 +1,7 @@
 ## Tlačítko na aktualizaci
 - Nastavení → Zkontrolovat aktualizaci: najde novou verzi, stáhne ji, ověří podpis a spustí instalaci
 - Na GitHub se aplikace ozve jen po klepnutí na tlačítko
+- Podržení souboru nebo složky ukáže nabídku, první je Přesunout do trezoru
 
 ## Boční menu
 - Menu zleva jako ve File Manageru+: úložiště, oblíbené (hvězdička) a poslední cesty (hodiny)

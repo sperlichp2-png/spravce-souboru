@@ -17,12 +17,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import cz.sperlich.soubory.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -151,9 +159,9 @@ fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
     }
 }
 
-/** Akce pro soubory v telefonu. [druhy] = složka v druhém panelu, kam jde kopírovat rovnou. */
+/** Akce pro soubory v telefonu. [druhy] = složka v druhém panelu, kam jde kopírovat rovnou, [nabidka] = po podržení první položky se ukáže nabídka. */
 @Composable
-fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: File? = null) {
+fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: File? = null, nabidka: Boolean = true) {
     val ctx = LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
     val vlozit = if (druhy != null) rememberVlozit(druhy, vycistit = true) else null
@@ -170,35 +178,58 @@ fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = fa
         doKose(ctx, s, hotovo)
     }
 
-    SpodniAkce(
-        listOf(
-            Akce(Icons.Filled.ContentCopy, "Kopírovat") { doSchranky(false) },
-            Akce(if (druhy != null) Icons.AutoMirrored.Filled.DriveFileMove else Icons.Filled.ContentCut, "Přesunout") { doSchranky(true) },
-            Akce(Icons.Filled.Delete, "Smazat") {
-                if (vybrane.any { File(it, Zamek.SLOZKA).isDirectory }) dialog = "zamcena" else smazat()
-            },
-            Akce(Icons.Filled.Share, "Sdílet") { sdilet(ctx, vybrane) },
-        )
-    ) { zavri ->
-        if (prejmenovat && vJedneSlozce) DropdownMenuItem(
-            text = { Text(if (jeden != null) "Přejmenovat" else "Hromadně přejmenovat") },
-            onClick = { zavri(); dialog = if (jeden != null) "prejmenovat" else "hromadne" }
-        )
-        DropdownMenuItem(text = { Text("Vlastnosti") }, onClick = { zavri(); dialog = "vlastnosti" })
-        if (vJedneSlozce) DropdownMenuItem(text = { Text("Zabalit do ZIP") }, onClick = { zavri(); dialog = "zip" })
-        if (jeden != null && jeden.isFile) DropdownMenuItem(text = { Text("Otevřít v…") }, onClick = { zavri(); otevrit(ctx, jeden, vyber = true) })
+    val hlavni = listOf(
+        Akce(Icons.Filled.ContentCopy, "Kopírovat") { doSchranky(false) },
+        Akce(if (druhy != null) Icons.AutoMirrored.Filled.DriveFileMove else Icons.Filled.ContentCut, "Přesunout") { doSchranky(true) },
+        Akce(Icons.Filled.Delete, "Smazat") {
+            if (vybrane.any { File(it, Zamek.SLOZKA).isDirectory }) dialog = "zamcena" else smazat()
+        },
+        Akce(Icons.Filled.Share, "Sdílet") { sdilet(ctx, vybrane) },
+    )
+    val doTrezoru = Akce(Icons.Filled.Lock, "Přesunout do trezoru") {
+        Trezor.cekajici = vybrane.toList(); hotovo(); Nav.jdi(Obr.Trezor)
+    }
+    val dalsi = buildList {
+        if (prejmenovat && vJedneSlozce) add(Akce(Icons.Filled.DriveFileRenameOutline, if (jeden != null) "Přejmenovat" else "Hromadně přejmenovat") {
+            dialog = if (jeden != null) "prejmenovat" else "hromadne"
+        })
+        if (jeden != null && jeden.isFile) add(Akce(Icons.AutoMirrored.Filled.OpenInNew, "Otevřít v…") { otevrit(ctx, jeden, vyber = true) })
         if (jeden != null && jeden.isDirectory) {
             val ma = jeden.absolutePath in Nastaveni.oblibene
-            DropdownMenuItem(text = { Text(if (ma) "Odebrat z oblíbených" else "Přidat do oblíbených") }, onClick = {
-                zavri(); Nastaveni.prepniOblibene(jeden); hotovo()
-            })
-            DropdownMenuItem(text = { Text("Zamknout složku") }, onClick = {
-                zavri(); val m = Misto.Lok(jeden); hotovo(); Nav.jdi(Obr.Zamek(m))
-            })
+            add(Akce(Icons.Filled.Star, if (ma) "Odebrat z oblíbených" else "Přidat do oblíbených") { Nastaveni.prepniOblibene(jeden); hotovo() })
+            add(Akce(Icons.Filled.EnhancedEncryption, "Zamknout složku") { val m = Misto.Lok(jeden); hotovo(); Nav.jdi(Obr.Zamek(m)) })
         }
-        DropdownMenuItem(text = { Text("Přesunout do trezoru") }, onClick = {
-            zavri(); Trezor.cekajici = vybrane.toList(); hotovo(); Nav.jdi(Obr.Trezor)
-        })
+        if (vJedneSlozce) add(Akce(Icons.Filled.FolderZip, "Zabalit do ZIP") { dialog = "zip" })
+        add(Akce(Icons.Filled.Info, "Vlastnosti") { dialog = "vlastnosti" })
+    }
+
+    SpodniAkce(hlavni) { zavri ->
+        (listOf(doTrezoru) + dalsi).forEach { x ->
+            DropdownMenuItem(text = { Text(x.popis) }, leadingIcon = { Icon(x.ikona, null) }, onClick = { zavri(); x.klik() })
+        }
+    }
+    // Lišta vzniká s prvním podržením; další položky už se jen přidávají do výběru bez nabídky.
+    var otevrena by remember { mutableStateOf(nabidka && vybrane.size == 1) }
+    if (otevrena && jeden != null) Dialog(onDismissRequest = { otevrena = false }) {
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+                Text(
+                    jeden.name, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                (listOf(doTrezoru) + hlavni + dalsi).forEach { x ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) { otevrena = false; x.klik() }.padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(x.ikona, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(20.dp))
+                        Text(x.popis, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                TextButton(onClick = { otevrena = false }, Modifier.align(Alignment.End).padding(end = 12.dp)) { Text("Vybrat další položky") }
+            }
+        }
     }
 
     when (dialog) {
