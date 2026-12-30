@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -75,6 +78,8 @@ import cz.sperlich.soubory.ui.SeznamObr
 import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
+import cz.sperlich.soubory.ui.CekaNaVlozeni
+import cz.sperlich.soubory.ui.UlozitObr
 import cz.sperlich.soubory.ui.ZalohaUpravaObr
 import cz.sperlich.soubory.ui.ZalohyObr
 import cz.sperlich.soubory.ui.ZamekObr
@@ -135,6 +140,8 @@ sealed class Obr {
     data object Trezor : Obr()
     data object NasSeznam : Obr()
     data object Zalohy : Obr()
+    /** Kam uložit soubory poslané z jiné aplikace. */
+    data object Ulozit : Obr()
 
     /** Rozepsaná záloha; [puvodni] = úprava existující. */
     class ZalohaUprava(val puvodni: Uloha?) : Obr() {
@@ -220,9 +227,10 @@ class MainActivity : ComponentActivity() {
                 uris.map { u -> runCatching { Trezor.zdrojZUri(this@MainActivity, u).let { Polozka.Uri(u, it.jmeno, it.delka) } }.getOrElse { Polozka.Uri(u, "soubor", -1) } }
             }
             Schranka.nastav(pol, false)
-            val sv = withContext(Dispatchers.IO) { Uloziste.svazky(this@MainActivity) }.firstOrNull { !it.vymenny } ?: return@launch
-            Nav.jdi(Obr.Slozka(sv.cesta, sv.nazev))
-            zprava(this@MainActivity, "Otevři složku a dej Vložit sem")
+            // Vždy od začátku: nejdřív výběr místa, ne složka, ve které aplikace zrovna zůstala.
+            while (Nav.zasobnik.size > 1) Nav.zasobnik.removeAt(Nav.zasobnik.lastIndex)
+            cz.sperlich.soubory.ui.Menu.zavrit()
+            Nav.jdi(Obr.Ulozit)
         }
     }
 
@@ -273,10 +281,19 @@ internal fun Hlavni() {
         if (Build.VERSION.SDK_INT >= 31) runCatching { okno?.setHideOverlayWindows(tajne) }
     }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
-    BocniMenu(o) {
-        AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
-            ObsahObrazovky(cil)
+    // Po uložení nebo zrušení už výběr místa nemá smysl, Zpět ho přeskočí.
+    LaunchedEffect(Schranka.ukladam) { if (!Schranka.ukladam && Nav.zasobnik.size > 1) Nav.zasobnik.removeAll { it is Obr.Ulozit } }
+    // Složky mají vlastní lištu s tlačítkem Vložit, jinde se aspoň připomene, že něco čeká.
+    val ceka = Schranka.polozky.isNotEmpty() && o !is Obr.Slozka && o !is Obr.Nas && o !is Obr.DvaPanely && o !is Obr.Prohlizec && o !is Obr.TrezorFoto && o !is Obr.Editor
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).then(if (ceka) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+            BocniMenu(o) {
+                AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
+                    ObsahObrazovky(cil)
+                }
+            }
         }
+        if (ceka) CekaNaVlozeni()
     }
     PrubehDialog()
     val zpravy = remember { SnackbarHostState() }
@@ -312,6 +329,7 @@ private fun ObsahObrazovky(o: Obr) {
             is Obr.Trezor -> TrezorObr()
             is Obr.NasSeznam -> NasSeznamObr()
             is Obr.Zalohy -> ZalohyObr()
+            is Obr.Ulozit -> UlozitObr()
             is Obr.ZalohaUprava -> ZalohaUpravaObr(o)
             is Obr.Nas -> NasObr(o)
             is Obr.Zamek -> ZamekObr(o)

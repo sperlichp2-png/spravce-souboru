@@ -1,3 +1,7 @@
+## Ukládání souborů z jiných aplikací
+- Po sdílení do Správce souborů se nejdřív ukáže Kam uložit? s úložišti, NAS, oblíbenými a posledními cestami; uložit jde i rovnou na NAS
+- Dokud soubor není uložený, je dole všude vidět lišta s připomínkou a tlačítkem pro pokračování
+
 ## Zálohy
 - Zálohování složek z telefonu na NAS nebo SD kartu, ručně nebo podle plánu (každý den či týden, jen na Wi-Fi, jen při nabíjení)
 - Nahrávají se jen nové a změněné soubory, přerušená záloha příště naváže

@@ -43,6 +43,17 @@ class NasTest {
         try { Nas.domov(ctx, p("spatne", "y")); throw AssertionError() } catch (e: Exception) { assertEquals("Špatné jméno nebo heslo k NAS", chybaText(e)) }
     }
 
+    @Test fun sdilenySouborRovnouNaNas() {
+        val koren = Nas.spoj(pripoj(), "sdil-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
+        val u = android.net.Uri.parse("content://cizi/1")
+        org.robolectric.Shadows.shadowOf(ctx.contentResolver).registerInputStreamSupplier(u) { "obsah".byteInputStream() }
+        Schranka.nastav(listOf(Polozka.Uri(u, "Z chatu.pdf", 5)), false)
+        assertTrue(kotlinx.coroutines.runBlocking { vlozitNaNas(ctx, p(), koren) })
+        assertEquals(listOf("Z chatu.pdf" to 5L), Nas.seznam(ctx, p(), koren).map { it.jmeno to it.velikost })
+        assertTrue(Schranka.polozky.isEmpty()); assertTrue(ctx.cacheDir.list()!!.none { it.startsWith("nasdilene") })
+        Nas.smazat(ctx, p(), listOf(koren to true))
+    }
+
     @Test fun zalohaNaNas() {
         val koren = Nas.spoj(pripoj(), "zaloha-" + System.nanoTime()) + "/Můj telefon/DCIM"
         val z = tmp.newFolder("DCIM"); File(z, "Camera/a*").mkdirs()

@@ -104,6 +104,10 @@ object Schranka {
     }
 
     fun vycistit() { polozky = emptyList() }
+
+    /** Soubory přišly z jiné aplikace přes Sdílet a čekají na uložení. */
+    val ukladam get() = polozky.any { it is Polozka.Uri }
+    val popis get() = if (polozky.size == 1) polozky[0].jmeno else polozek(polozky.size)
 }
 
 object Soubory {
@@ -401,6 +405,7 @@ suspend fun vlozitDo(ctx: Context, cil: File, kolize: Kolize = Kolize.OBA): Bool
         true
     }
     if (ok == true && (presun || pol.any { it is Polozka.Uri })) Schranka.vycistit()
+    if (ok == true && pol.any { it is Polozka.Uri }) Oznameni.ukaz("Uloženo do složky „${cil.name.ifEmpty { cil.path }}“")
     return ok == true
 }
 
@@ -410,10 +415,18 @@ suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String): Boolean {
     val presun = Schranka.vyjmout
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
-    if (pol.any { it is Polozka.Uri }) {
-        zprava(ctx, "Sdílený soubor nejdřív ulož do telefonu, odtud ho pošleš na NAS"); return false
-    }
+    val cizi = pol.filterIsInstance<Polozka.Uri>()
     val ok = sPrubehem(ctx, if (presun) "Přesouvám na NAS…" else "Nahrávám na NAS…") {
+        if (cizi.isNotEmpty()) {
+            // Přes soukromou složku telefonu, ať se před nahráním ověří, že je soubor celý.
+            val tmp = File(ctx.cacheDir, "nasdilene-${System.nanoTime()}").apply { mkdirs() }
+            try {
+                Soubory.ulozSdilene(ctx, cizi, tmp)
+                Nas.nahrat(ctx, p, tmp.listFiles().orEmpty().toList(), cilCesta)
+            } finally {
+                tmp.deleteRecursively()
+            }
+        }
         if (lok.isNotEmpty()) {
             Nas.nahrat(ctx, p, lok, cilCesta)
             if (presun) Kos.vyhodit(ctx, lok)
@@ -427,6 +440,7 @@ suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String): Boolean {
         }
         true
     }
-    if (ok == true && presun) Schranka.vycistit()
+    if (ok == true && (presun || cizi.isNotEmpty())) Schranka.vycistit()
+    if (ok == true && cizi.isNotEmpty()) Oznameni.ukaz("Uloženo na NAS do složky „${cilCesta.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }}“")
     return ok == true
 }

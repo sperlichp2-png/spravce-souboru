@@ -286,14 +286,14 @@ fun SchrankaLista(vlozit: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text(if (Schranka.vyjmout) "Přesunout" else "Kopírovat", style = MaterialTheme.typography.labelLarge)
+                Text(if (Schranka.ukladam) "Ukládáš" else if (Schranka.vyjmout) "Přesunout" else "Kopírovat", style = MaterialTheme.typography.labelLarge)
                 Text(
                     if (pol.size == 1) pol[0].jmeno else "${pol.size} položek",
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             TextButton(onClick = { Schranka.vycistit() }) { Text("Zrušit") }
-            Button(onClick = vlozit) { Text("Vložit sem") }
+            Button(onClick = vlozit) { Text(if (Schranka.ukladam) "Uložit sem" else "Vložit sem") }
         }
     }
 }

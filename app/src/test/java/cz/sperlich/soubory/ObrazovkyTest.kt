@@ -170,6 +170,21 @@ class ObrazovkyTest {
         assertEquals("Dovolená 2026", Zalohy.ulohy.single().nazev); Zalohy.smaz(c.activity, Zalohy.ulohy[0].id)
     }
 
+    @Test fun ulozeniSdilenehoSouboru() {
+        Nastaveni.oblibene.toList().forEach { Nastaveni.prepniOblibene(it) }; Nastaveni.zapomenPosledni()
+        Nastaveni.prepniOblibene(File(d, "Dokumenty"))
+        cz.sperlich.soubory.ui.posledniData = domu()
+        Schranka.nastav(listOf(Polozka.Uri(android.net.Uri.parse("content://cizi/1"), "Z chatu.pdf", 5)), false)
+        ukaz(Obr.Ulozit); cekej("Kam uložit?"); cekej("Otevři složku a dej Uložit sem"); snimek("24-kam-ulozit")
+        c.onNodeWithText("Dokumenty").performClick(); cekej("Uložit sem"); cekej("Ukládáš")
+        // Zpět až na úvod: pořád je vidět, že soubor není uložený, a jde pokračovat
+        c.runOnUiThread { Nav.zasobnik.clear(); Nav.zasobnik.add(Obr.Domu) }; cekej("Ještě neuloženo"); snimek("25-ceka-na-ulozeni")
+        c.onNodeWithText("Vybrat místo").performClick(); cekej("Kam uložit?")
+        c.onNodeWithText("Zrušit").performClick(); pockej { Nav.zasobnik.last() is Obr.Domu }
+        pockej { c.onAllNodesWithText("Ještě neuloženo").fetchSemanticsNodes().isEmpty() }
+        Nastaveni.prepniOblibene(File(d, "Dokumenty"))
+    }
+
     @Test fun podrzeniNabidneTrezor() {
         val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o); cekej("Faktura leden")
         c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Přesunout do trezoru")

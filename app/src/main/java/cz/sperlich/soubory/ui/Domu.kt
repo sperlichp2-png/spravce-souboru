@@ -169,7 +169,7 @@ private fun Nadpis(text: String, odkaz: String? = null, klik: () -> Unit = {}) {
 }
 
 @Composable
-private fun Skupina(nazev: String, obsah: @Composable ColumnScope.() -> Unit) {
+internal fun Skupina(nazev: String, obsah: @Composable ColumnScope.() -> Unit) {
     Column {
         Nadpis(nazev)
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) { Column(content = obsah) }
@@ -177,7 +177,7 @@ private fun Skupina(nazev: String, obsah: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun RadekMista(ikona: ImageVector, barva: Color, nazev: String, popis: String, klik: () -> Unit) {
+internal fun RadekMista(ikona: ImageVector, barva: Color, nazev: String, popis: String, klik: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = klik).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
