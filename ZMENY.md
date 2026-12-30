@@ -1,3 +1,9 @@
+## Zálohy
+- Zálohování složek z telefonu na NAS nebo SD kartu, ručně nebo podle plánu (každý den či týden, jen na Wi-Fi, jen při nabíjení)
+- Nahrávají se jen nové a změněné soubory, přerušená záloha příště naváže
+- V záloze se nikdy nic nemaže, přepsané soubory se odloží do složky _STARSI_VERZE
+- Obnovení chybějících souborů zpátky do telefonu; zálohovat jde i Trezor, zůstane zašifrovaný
+
 ## Rychlejší načítání a složky v galerii
 - Náhledy fotek a videí se ukládají, podruhé se ukážou hned; fotka se po klepnutí otevře bez čekání
 - Složky v telefonu i na NAS se při návratu ukážou okamžitě a na pozadí se obnoví

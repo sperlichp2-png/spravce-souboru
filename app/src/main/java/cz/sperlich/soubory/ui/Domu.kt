@@ -132,6 +132,15 @@ fun DomuObsah(d: DomuData) {
                         if (PripojeniUloziste.seznam.isEmpty()) "Připojit NAS" else "Spravovat připojení", "SFTP"
                     ) { Nav.jdi(Obr.NasSeznam) }
                     RadekMista(
+                        Icons.Filled.Backup, MaterialTheme.colorScheme.primary, "Zálohy",
+                        when {
+                            Zalohy.behy.isNotEmpty() -> "Právě zálohuji"
+                            Zalohy.ulohy.isEmpty() -> "Kopírovat složky na NAS nebo SD kartu"
+                            Zalohy.ulohy.any { u -> Zalohy.stavy[u.id]?.ok == false } -> "Poslední záloha se nepovedla"
+                            else -> Zalohy.stavy.values.maxOfOrNull { it.posledniOk }?.takeIf { it > 0 }?.let { "Naposledy ${datumText(it)}" } ?: "Ještě neproběhla"
+                        }
+                    ) { Nav.jdi(Obr.Zalohy) }
+                    RadekMista(
                         if (Trezor.odemceno) Icons.Filled.LockOpen else Icons.Filled.Lock, MaterialTheme.colorScheme.primary,
                         "Trezor", if (Trezor.odemceno) "Odemčený" else "Zamčený"
                     ) { Nav.jdi(Obr.Trezor) }

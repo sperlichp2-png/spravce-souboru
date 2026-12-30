@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
@@ -152,6 +153,20 @@ class ObrazovkyTest {
         // Zamčená složka se uklidí i po spuštění
         File(cam, "_ZAMEK").mkdirs(); Nahledy.uklid(); assertEquals(0, ulozene().size)
         Nastaveni.alba = false
+    }
+
+    @Test fun zalohy() {
+        Zalohy.ulohy.toList().forEach { Zalohy.smaz(c.activity, it.id) }
+        cz.sperlich.soubory.ui.posledniData = domu()
+        ukaz(Obr.Zalohy); cekej("nikdy nic nemaže")
+        c.onNodeWithText("Nová záloha").performClick(); cekej("Co zálohovat")
+        val o = Nav.zasobnik.last() as Obr.ZalohaUprava
+        c.runOnUiThread { o.nas = null; o.zdroj = File(d, "Dovolená 2026").path; o.rucniCil = true; o.cil = File(tmp.root, "SD/Zaloha").path }
+        cekej("Uložit zálohu"); snimek("22-nova-zaloha")
+        c.runOnUiThread { o.plan = Plan.RUCNE }
+        c.onNodeWithText("Uložit zálohu").performScrollTo().performClick(); cekej("Ještě neproběhla")
+        Zalohy.stav(c.activity, Zalohy.ulohy[0].id, true, "Nahráno: 12 položek (56 MB)"); cekej("56 MB"); snimek("23-zalohy")
+        assertEquals("Dovolená 2026", Zalohy.ulohy.single().nazev); Zalohy.smaz(c.activity, Zalohy.ulohy[0].id)
     }
 
     @Test fun podrzeniNabidneTrezor() {

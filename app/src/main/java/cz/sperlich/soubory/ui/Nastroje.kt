@@ -477,7 +477,7 @@ private fun AktualizaceKarta() {
 }
 
 @Composable
-private fun Prepinac(nazev: String, popis: String, stav: Boolean, zmena: (Boolean) -> Unit) {
+internal fun Prepinac(nazev: String, popis: String, stav: Boolean, zmena: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).toggleable(stav, role = Role.Switch, onValueChange = zmena).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

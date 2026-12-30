@@ -34,6 +34,7 @@ class App : Application(), ImageLoaderFactory {
         Nahledy.init(this)
         Thread { runCatching { Nahledy.uklid() } }.apply { priority = Thread.MIN_PRIORITY }.start()
         PripojeniUloziste.nacti(this)
+        Zalohy.init(this)
         val p = getSharedPreferences("zamky", MODE_PRIVATE)
         Zamek.zarizeni = p.getString("zarizeni", null)
             ?: java.util.UUID.randomUUID().toString().also { p.edit().putString("zarizeni", it).commit() }

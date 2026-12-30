@@ -75,6 +75,8 @@ import cz.sperlich.soubory.ui.SeznamObr
 import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
+import cz.sperlich.soubory.ui.ZalohaUpravaObr
+import cz.sperlich.soubory.ui.ZalohyObr
 import cz.sperlich.soubory.ui.ZamekObr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -132,6 +134,20 @@ sealed class Obr {
     data object Kos : Obr()
     data object Trezor : Obr()
     data object NasSeznam : Obr()
+    data object Zalohy : Obr()
+
+    /** Rozepsaná záloha; [puvodni] = úprava existující. */
+    class ZalohaUprava(val puvodni: Uloha?) : Obr() {
+        var zdroj by mutableStateOf(puvodni?.zdroj ?: "")
+        var nas by mutableStateOf(if (puvodni != null) puvodni.nas else PripojeniUloziste.seznam.firstOrNull()?.id)
+        var cil by mutableStateOf(puvodni?.cil ?: "")
+        /** Cíl vybral uživatel, návrh ho nesmí přepsat. */
+        var rucniCil = puvodni != null
+        var plan by mutableStateOf(puvodni?.plan ?: Plan.DENNE)
+        var hodina by mutableIntStateOf(puvodni?.hodina ?: 2)
+        var jenWifi by mutableStateOf(puvodni?.jenWifi ?: true)
+        var jenNabijeni by mutableStateOf(puvodni?.jenNabijeni ?: true)
+    }
 
     class Nas(val p: Pripojeni) : Obr() {
         var dir by mutableStateOf<String?>(null)
@@ -295,6 +311,8 @@ private fun ObsahObrazovky(o: Obr) {
             is Obr.Kos -> KosObr()
             is Obr.Trezor -> TrezorObr()
             is Obr.NasSeznam -> NasSeznamObr()
+            is Obr.Zalohy -> ZalohyObr()
+            is Obr.ZalohaUprava -> ZalohaUpravaObr(o)
             is Obr.Nas -> NasObr(o)
             is Obr.Zamek -> ZamekObr(o)
             is Obr.Prohlizec -> ProhlizecObr(o)

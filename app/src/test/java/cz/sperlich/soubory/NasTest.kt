@@ -43,6 +43,43 @@ class NasTest {
         try { Nas.domov(ctx, p("spatne", "y")); throw AssertionError() } catch (e: Exception) { assertEquals("Špatné jméno nebo heslo k NAS", chybaText(e)) }
     }
 
+    @Test fun zalohaNaNas() {
+        val koren = Nas.spoj(pripoj(), "zaloha-" + System.nanoTime()) + "/Můj telefon/DCIM"
+        val z = tmp.newFolder("DCIM"); File(z, "Camera/a*").mkdirs()
+        val foto = File(z, "Camera/a*/foto [1]?.jpg").apply { writeText("verze 1"); setLastModified(1_700_000_000_000) }
+        val velke = File(z, "Camera/video.mp4").apply { writeBytes(kotlin.random.Random(1).nextBytes(12_000_000)) }
+        File(z, ".skryty").writeText("x")
+        var bezi = true
+        fun cil() = NasCil(ctx, p(), koren) { bezi }
+        fun zal(krok: (Long) -> Unit = {}, ocek: Boolean = false) = cil().use { c -> Zalohovani(z, c, { if (!bezi) throw Zruseno() }) { _, h, _ -> krok(h) }.zalohuj("id", ocek) }
+        // Přerušení uprostřed: nic neúplného pod pravým jménem, příště naváže
+        try { zal({ if (it > 3_000_000) bezi = false }); throw AssertionError() } catch (e: Zruseno) {}
+        bezi = true
+        cil().use { c -> assertFalse(c.existuje("Camera/video.mp4")); assertEquals(1, c.casti().size) }
+        val prvni = ArrayList<Long>()
+        val v = zal({ prvni += it }); assertEquals(v.chyby.toString(), 0, v.chyby.size)
+        cil().use { c ->
+            val s = c.seznam {}; assertEquals(setOf("Camera/video.mp4", "Camera/a*/foto [1]?.jpg"), s.keys); assertEquals(0, c.casti().size)
+            val zpet = File(tmp.root, "zpet"); c.stahni("Camera/video.mp4", zpet) {}; assertTrue("navázaný soubor je shodný", zpet.readBytes().contentEquals(velke.readBytes()))
+        }
+        assertEquals(0, zal(ocek = true).souboru)
+        // Změna: stará verze zůstane; smazání v telefonu zálohu nezmění
+        foto.writeText("verze 2 delší"); assertTrue(velke.delete())
+        assertEquals(1, zal(ocek = true).souboru)
+        val verze = Nas.seznam(ctx, p(), "$koren/${CilZalohy.VERZE}"); assertEquals(1, verze.size)
+        assertEquals("verze 1", Nas.stahnoutDocasne(ctx, p(), verze[0].cesta + "/Camera/a*/foto [1]?.jpg").readText())
+        assertEquals("verze 2 delší", Nas.stahnoutDocasne(ctx, p(), "$koren/Camera/a*/foto [1]?.jpg").readText())
+        // Obnova vrátí jen chybějící
+        foto.writeText("rozepsáno")
+        val o = cil().use { c -> Zalohovani(z, c, {}) { _, _, _ -> }.obnov() }
+        assertEquals(1, o.souboru); assertEquals(12_000_000L, velke.length()); assertEquals("rozepsáno", foto.readText())
+        // Odpojený disk (chybí značka) se pozná, zamčená složka se odmítne
+        try { NasCil(ctx, p(), "$koren-jiny") { true }.use { c -> Zalohovani(z, c, {}) { _, _, _ -> }.zalohuj("id", true) }; throw AssertionError() } catch (e: ChybaProCloveka) {}
+        Nas.novaSlozka(ctx, p(), koren, "_ZAMEK")
+        try { NasCil(ctx, p(), "$koren/Camera") { true }.use { it.priprav() }; throw AssertionError() } catch (e: ChybaProCloveka) {}
+        Nas.smazat(ctx, p(), listOf(Nas.rodic(Nas.rodic(koren)) to true))
+    }
+
     @Test fun poChybeSeZasePripoji() {
         val koren = Nas.spoj(pripoj(), "ch-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
         val f = File(tmp.newFolder(), "velky.bin").apply { writeBytes(ByteArray(20_000_000)) }

@@ -236,6 +236,7 @@ private fun SeznamUlozist(svazky: List<Svazek>, zavri: () -> Unit) {
         item {
             PolozkaMenu(Icons.Filled.Tune, MaterialTheme.colorScheme.primary, if (PripojeniUloziste.seznam.isEmpty()) "Připojit NAS" else "Spravovat připojení") { jdi(Obr.NasSeznam) }
             PolozkaMenu(if (Trezor.odemceno) Icons.Filled.LockOpen else Icons.Filled.Lock, MaterialTheme.colorScheme.primary, "Trezor") { jdi(Obr.Trezor) }
+            PolozkaMenu(Icons.Filled.Backup, MaterialTheme.colorScheme.primary, "Zálohy") { jdi(Obr.Zalohy) }
             PolozkaMenu(Icons.Filled.Settings, MaterialTheme.colorScheme.onSurfaceVariant, "Nastavení a aktualizace") { jdi(Obr.Moznosti) }
         }
     }
