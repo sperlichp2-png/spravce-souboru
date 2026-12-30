@@ -31,6 +31,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -211,7 +212,7 @@ class ZalohaWorker(ctx: Context, parametry: WorkerParameters) : CoroutineWorker(
                 }
             }
             val v = if (obnovit) prace.obnov() else prace.zalohuj(id, Zalohy.overeno(ctx, id))
-            if (obnovit) { Soubory.ohlasit(ctx, v.nove); withContext(Dispatchers.Main) { Zmeny.nahlas() } } else Zalohy.nastavOvereno(ctx, id)
+            if (obnovit) { Soubory.ohlasit(ctx, v.nove); AppScope.launch { Zmeny.nahlas() } } else Zalohy.nastavOvereno(ctx, id)
             val co = if (obnovit) "Obnoveno" else "Nahráno"
             val text = (if (v.souboru == 0) (if (obnovit) "Nic nechybělo" else "Všechno už bylo zálohované") else "$co: ${polozek(v.souboru)} (${velikost(v.bajtu)})") +
                 if (v.chyby.isEmpty()) "" else ". Nepovedlo se: ${v.chyby.size}, třeba ${v.chyby.first()}"
