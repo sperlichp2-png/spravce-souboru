@@ -225,7 +225,7 @@ fun ZalohaUpravaObr(o: Obr.ZalohaUprava) {
             }
             if (o.plan != Plan.RUCNE) {
                 Text("Po ${o.hodina}:00. Přesný čas určuje telefon, může to být i o něco později.", style = MaterialTheme.typography.bodyMedium)
-                Slider(o.hodina.toFloat(), { o.hodina = it.toInt() }, valueRange = 0f..23f, steps = 22)
+                Slider(o.hodina.toFloat(), { o.hodina = Math.round(it) }, valueRange = 0f..23f, steps = 22)
                 Prepinac("Jen při nabíjení", "Šetří baterii", o.jenNabijeni) { o.jenNabijeni = it }
             }
             if (o.nas != null) Prepinac("Jen přes Wi-Fi", "Přes mobilní data se nic nenahraje", o.jenWifi) { o.jenWifi = it }

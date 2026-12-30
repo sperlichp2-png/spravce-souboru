@@ -27,6 +27,7 @@ class ZalohaTest {
 
     @Before fun priprav() {
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(ctx)
+        Zalohy.zastavene.clear()
         z = tmp.newFolder("telefon"); c = File(tmp.root, "karta/Zaloha")
         File(z, "Camera").mkdirs(); File(z, "Android/data/x").mkdirs()
         File(z, "Camera/1.jpg").writeText("jedna"); File(z, "2.txt").writeText("dva"); File(z, "Android/data/x/tajne").writeText("x"); File(z, ".skryte").writeText("x")
@@ -40,7 +41,7 @@ class ZalohaTest {
 
     @Test fun celyBeh() {
         Zalohy.uloz(ctx, uloha())
-        assertEquals(ListenableWorker.Result.success(), spust())
+        spust().let { assertEquals("${Zalohy.stavy["u1"]}", ListenableWorker.Result.success(), it) }
         assertEquals(setOf("Camera/1.jpg", "2.txt", CilZalohy.ZNACKA), obsah())
         assertTrue(Zalohy.stavy["u1"]!!.text, Zalohy.stavy["u1"]!!.ok); assertTrue(Zalohy.behy.isEmpty())
         spust(); assertEquals("Všechno už bylo zálohované", Zalohy.stavy["u1"]!!.text)
