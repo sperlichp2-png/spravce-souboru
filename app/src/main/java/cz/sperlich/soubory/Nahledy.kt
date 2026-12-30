@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
+import android.media.ExifInterface
 import android.media.ThumbnailUtils
 import android.provider.MediaStore
 import android.util.LruCache
@@ -91,12 +93,31 @@ object Nahledy {
         if (b != null && maxOf(b.width, b.height) >= 300) return b
         return runCatching {
             if (video) ThumbnailUtils.createVideoThumbnail(f, Size(STRANA, STRANA), null)
+            else if (pripona(f.name) in setOf("jpg", "jpeg", "png", "webp", "bmp")) zmensena(f)
             else ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val m = STRANA.toFloat() / maxOf(info.size.width, info.size.height)
                 if (m < 1f) d.setTargetSize((info.size.width * m).toInt().coerceAtLeast(1), (info.size.height * m).toInt().coerceAtLeast(1))
             }
         }.getOrNull() ?: b
+    }
+
+    /** Zmenšení už při čtení: z velké fotky se nikdy nerozbaluje plné rozlišení. */
+    private fun zmensena(f: File): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        val strana = maxOf(o.outWidth, o.outHeight)
+        if (strana <= 0) return null
+        o.inJustDecodeBounds = false
+        o.inSampleSize = 1
+        while (strana / (o.inSampleSize * 2) >= STRANA) o.inSampleSize *= 2
+        val b = BitmapFactory.decodeFile(f.path, o) ?: return null
+        val stupne = if (o.outMimeType != "image/jpeg") 0 else runCatching {
+            when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 3, 4 -> 180; 5, 6 -> 90; 7, 8 -> 270; else -> 0 }
+        }.getOrDefault(0)
+        val m = minOf(1f, STRANA.toFloat() / maxOf(b.width, b.height))
+        if (stupne == 0 && m == 1f) return b
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postScale(m, m); postRotate(stupne.toFloat()) }, true)
     }
 
     private fun uloz(cil: File, b: Bitmap, f: File) {

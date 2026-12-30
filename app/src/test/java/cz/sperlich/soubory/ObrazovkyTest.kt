@@ -48,9 +48,6 @@ class ObrazovkyTest {
         shadowOf(MimeTypeMap.getSingleton()).apply {
             addExtensionMimeTypeMapping("jpg", "image/jpeg"); addExtensionMimeTypeMapping("mp4", "video/mp4"); addExtensionMimeTypeMapping("pdf", "application/pdf")
         }
-        // Grafika Robolectricu spadne, když ji poprvé zavolá vlákno na pozadí.
-        java.nio.FloatBuffer.allocate(1)
-        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(obrazek(Color.RED))))
         Nav.zasobnik.clear(); Nav.zasobnik.add(Obr.Domu); Schranka.vycistit()
         Nastaveni.vzhled = Vzhled.SVETLY; Nastaveni.mrizka = false; Nastaveni.razeni = Razeni.NAZEV; Nastaveni.skryte = false
         d = tmp.newFolder("Úložiště")
