@@ -184,7 +184,7 @@ fun ZamekObr(o: Obr.Zamek) {
                     val v = sPrubehem(ctx, "Připravuji zámek… (i několik minut)") {
                         Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also {
                             Zamky.ulozKopiiKlice(ctx, o.misto, it.first)
-                            (o.misto as? Misto.Lok)?.let { m -> cz.sperlich.soubory.Nahledy.zapomen(m.f) }
+                            (o.misto as? cz.sperlich.soubory.Misto.Lok)?.let { m -> cz.sperlich.soubory.Nahledy.zapomen(m.f) }
                         }
                     }
                     if (v != null) { Zamky.nastav(o.misto, v.first); zachranny = v } else pokus++
