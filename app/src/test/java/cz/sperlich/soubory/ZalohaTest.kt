@@ -26,6 +26,7 @@ class ZalohaTest {
     private lateinit var c: File
 
     @Before fun priprav() {
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(ctx)
         z = tmp.newFolder("telefon"); c = File(tmp.root, "karta/Zaloha")
         File(z, "Camera").mkdirs(); File(z, "Android/data/x").mkdirs()
         File(z, "Camera/1.jpg").writeText("jedna"); File(z, "2.txt").writeText("dva"); File(z, "Android/data/x/tajne").writeText("x"); File(z, ".skryte").writeText("x")
@@ -60,6 +61,10 @@ class ZalohaTest {
 
     @Test fun cestyAcas() {
         assertNotNull(Zalohy.kontrolaCest("/a/b", null, "/a/b/c")); assertNotNull(Zalohy.kontrolaCest("/a/b", null, "/a")); assertNotNull(Zalohy.kontrolaCest("/a", "n", "/"))
+        // Plán se opravdu zařadí a smazáním úlohy zmizí
+        val wm = androidx.work.WorkManager.getInstance(ctx)
+        Zalohy.uloz(ctx, uloha().copy(plan = Plan.DENNE)); assertEquals(1, wm.getWorkInfosForUniqueWork("zaloha-u1").get().count { !it.state.isFinished })
+        Zalohy.smaz(ctx, "u1"); assertEquals(0, wm.getWorkInfosForUniqueWork("zaloha-u1").get().count { !it.state.isFinished })
         assertNull(Zalohy.kontrolaCest("/a/b", null, "/a/bc")); assertNull(Zalohy.kontrolaCest("/a", "n", "/a"))
         assertEquals(60, Zalohy.prodleva(LocalDateTime.of(2026, 1, 1, 1, 0), 2).toMinutes()); assertEquals(24 * 60, Zalohy.prodleva(LocalDateTime.of(2026, 1, 1, 2, 0), 2).toMinutes())
     }

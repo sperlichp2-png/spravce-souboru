@@ -156,10 +156,11 @@ class ObrazovkyTest {
     }
 
     @Test fun zalohy() {
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(c.activity)
         Zalohy.ulohy.toList().forEach { Zalohy.smaz(c.activity, it.id) }
         cz.sperlich.soubory.ui.posledniData = domu()
         ukaz(Obr.Zalohy); cekej("nikdy nic nemaže")
-        c.onNodeWithText("Nová záloha").performClick(); cekej("Co zálohovat")
+        c.onNodeWithContentDescription("Nová záloha").performClick(); cekej("Co zálohovat")
         val o = Nav.zasobnik.last() as Obr.ZalohaUprava
         c.runOnUiThread { o.nas = null; o.zdroj = File(d, "Dovolená 2026").path; o.rucniCil = true; o.cil = File(tmp.root, "SD/Zaloha").path }
         cekej("Uložit zálohu"); snimek("22-nova-zaloha")

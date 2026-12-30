@@ -55,7 +55,7 @@ fun ZalohyObr() {
     var smazat by remember { mutableStateOf<Uloha?>(null) }
     Scaffold(
         topBar = { Lista("Zálohy") },
-        floatingActionButton = { ExtendedFloatingActionButton({ Text("Nová záloha") }, { Icon(Icons.Filled.Add, null) }, { Nav.jdi(Obr.ZalohaUprava(null)) }) }
+        floatingActionButton = { ExtendedFloatingActionButton({ Text("Nová záloha") }, { Icon(Icons.Filled.Add, "Nová záloha") }, { Nav.jdi(Obr.ZalohaUprava(null)) }) }
     ) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (Zalohy.ulohy.isEmpty()) item {
