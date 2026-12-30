@@ -1,3 +1,7 @@
+## Tlačítko na aktualizaci
+- Nastavení → Zkontrolovat aktualizaci: najde novou verzi, stáhne ji, ověří podpis a spustí instalaci
+- Na GitHub se aplikace ozve jen po klepnutí na tlačítko
+
 ## Boční menu
 - Menu zleva jako ve File Manageru+: úložiště, oblíbené (hvězdička) a poslední cesty (hodiny)
 - Hvězdička nahoře ve složce uloží cestu do oblíbených, funguje i pro složky na NAS

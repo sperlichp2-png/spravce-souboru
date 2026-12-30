@@ -2,6 +2,7 @@
 <!-- Jen sdílená úložiště a dočasné kopie. Nastavení, hesla a klíče aplikace z /data se tudy ven nedostanou. -->
 <paths>
     <root-path name="uloziste" path="storage/" />
+    <cache-path name="aktualizace" path="aktualizace/" />
     <cache-path name="nas" path="nas/" />
     <cache-path name="trezor" path="trezor/" />
     <cache-path name="zamek" path="zamek/" />

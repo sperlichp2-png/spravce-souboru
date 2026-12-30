@@ -16,6 +16,9 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
+/** Hláška už je napsaná pro uživatele, nic se k ní nepřidává. */
+class ChybaProCloveka(text: String) : IOException(text)
+
 class Zruseno : Exception("Zrušeno")
 
 /** Globální ukazatel průběhu dlouhých operací (kopírování, šifrování, přenos z NAS). */
@@ -54,6 +57,7 @@ suspend fun <T> sPrubehem(ctx: Context, text: String, blok: suspend () -> T): T?
 fun chybaText(e: Throwable): String {
     val m = e.message ?: e.javaClass.simpleName
     return when {
+        e is ChybaProCloveka -> m
         m.contains("Auth fail", true) || m.contains("Auth cancel", true) || m.contains("authentication failures", true) -> "Špatné jméno nebo heslo k NAS"
         e is NeznamyServer -> m
         m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->

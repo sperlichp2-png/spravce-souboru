@@ -163,7 +163,7 @@ class ObrazovkyTest {
     }
 
     @Test fun nastaveni() {
-        ukaz(Obr.Moznosti); cekej("Barvy podle tapety"); snimek("14-nastaveni")
+        ukaz(Obr.Moznosti); cekej("Barvy podle tapety"); cekej("Zkontrolovat aktualizaci"); snimek("14-nastaveni")
         c.onNodeWithText("Tmavý").performClick(); c.waitForIdle(); assertEquals(Vzhled.TMAVY, Nastaveni.vzhled)
     }
 

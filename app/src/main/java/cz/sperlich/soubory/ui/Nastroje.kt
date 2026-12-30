@@ -425,12 +425,55 @@ fun MoznostiObr() {
             Spacer(Modifier.height(8.dp))
             Text("O aplikaci", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Text("Správce souborů ${verzeAplikace(ctx)}", style = MaterialTheme.typography.bodyLarge)
+            AktualizaceKarta()
             Text(
-                "Aplikace se připojuje jen k NAS, který si přidáš. Nic neměří a nikam neposílá.",
+                "Aplikace se připojuje jen k NAS, který si přidáš, a na GitHub, když dáš zkontrolovat aktualizaci. Nic neměří a nikam neposílá.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
+}
+
+@Composable
+private fun AktualizaceKarta() {
+    val ctx = LocalContext.current
+    val moje = remember { Aktualizace.mojeCislo(ctx) }
+    var hledam by remember { mutableStateOf(false) }
+    var stav by remember { mutableStateOf<String?>(null) }
+    var nova by remember { mutableStateOf<Aktualizace.Verze?>(null) }
+    var soubor by remember { mutableStateOf<File?>(null) }
+    val scope = rememberCoroutineScope()
+    val n = nova
+    if (n == null) FilledTonalButton(enabled = !hledam, modifier = Modifier.fillMaxWidth(), onClick = {
+        hledam = true; stav = null
+        scope.launch {
+            try {
+                val v = withContext(Dispatchers.IO) { Aktualizace.zjisti() }
+                if (v.cislo > moje) nova = v else stav = "Máš nejnovější verzi."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stav = e.message ?: "Kontrola se nepovedla"
+            } finally {
+                hledam = false
+            }
+        }
+    }) { Text(if (hledam) "Zjišťuji…" else "Zkontrolovat aktualizaci") }
+    else Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Je tu nová verze ${n.cislo}", style = MaterialTheme.typography.titleMedium)
+            if (n.novinky.isNotEmpty()) Text(n.novinky, style = MaterialTheme.typography.bodyMedium)
+            Button(enabled = !Prubeh.aktivni, modifier = Modifier.fillMaxWidth(), onClick = {
+                // Instalace aplikaci ukončí, proto se nespouští během kopírování (tlačítko je pak vypnuté).
+                AppScope.launch {
+                    val f = soubor?.takeIf { it.exists() } ?: sPrubehem(ctx, "Stahuji verzi ${n.cislo}") { Aktualizace.stahni(ctx, n) } ?: return@launch
+                    soubor = f
+                    Aktualizace.instaluj(ctx, f)
+                }
+            }) { Text(if (soubor != null) "Nainstalovat" else "Aktualizovat (${velikost(n.velikost)})") }
+        }
+    }
+    stav?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable
