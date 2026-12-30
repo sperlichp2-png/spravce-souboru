@@ -65,9 +65,8 @@ class ObrazovkyTest {
         return java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
-    private fun snimek(jmeno: String) {
+    private fun snimek(jmeno: String, v: android.view.View = c.activity.window.decorView) {
         c.waitForIdle()
-        val v = c.activity.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         c.runOnUiThread { v.draw(Canvas(b)) }
         val f = File("build/snimky").apply { mkdirs() }
@@ -127,10 +126,7 @@ class ObrazovkyTest {
     @Test fun podrzeniNabidneTrezor() {
         val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o); cekej("Faktura leden")
         c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Přesunout do trezoru")
-        runCatching {
-            val v = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
-            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b)); println("NABIDKA ${v.width}x${v.height}")
-        }
+        snimek("19-podrzeni", org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView)
         c.onNodeWithText("Přesunout do trezoru").performClick(); c.waitForIdle()
         assertTrue(Nav.zasobnik.last() is Obr.Trezor); assertEquals(0, o.vybrane.size)
         assertEquals(listOf(File(d, "Poznámky.txt")), Trezor.cekajici)

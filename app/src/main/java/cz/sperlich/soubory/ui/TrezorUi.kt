@@ -80,6 +80,7 @@ import cz.sperlich.soubory.Soubory
 import cz.sperlich.soubory.Trezor
 import cz.sperlich.soubory.VTrezoru
 import cz.sperlich.soubory.Zamek
+import cz.sperlich.soubory.jeMedium
 import cz.sperlich.soubory.otevrit
 import cz.sperlich.soubory.sPrubehem
 import cz.sperlich.soubory.velikost
@@ -251,7 +252,7 @@ private fun ObsahTrezoru() {
         when {
             nesmazano == null -> {}
             nesmazano > 0 -> zprava(ctx, "Zašifrováno, ale $nesmazano originálů se nepodařilo smazat")
-            f.any { it.extension.isNotEmpty() && jeMedium(it.name) } -> zprava(ctx, "Přesunuto do trezoru. Pokud fotku předtím zálohoval OneDrive nebo Fotky Google, kopie v cloudu zůstala, smaž ji tam.")
+            f.any { jeMedium(it.name) } -> zprava(ctx, "Přesunuto do trezoru. Pokud fotku předtím zálohoval OneDrive nebo Fotky Google, kopie v cloudu zůstala, smaž ji tam.")
             else -> zprava(ctx, "Přesunuto do trezoru")
         }
     }
