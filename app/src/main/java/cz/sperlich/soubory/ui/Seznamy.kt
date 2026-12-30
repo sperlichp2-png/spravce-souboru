@@ -63,13 +63,13 @@ enum class SeznamDruh { POSLEDNI, AUDIO, DOKUMENTY }
 fun SeznamObr(o: Obr.Seznam) {
     val ctx = LocalContext.current
     var obnova by remember { mutableIntStateOf(0) }
-    val data by produceState<List<MSoubor>?>(null, obnova, Zmeny.verze) {
+    val data by produceState(Uloziste.pamet["seznam-" + o.druh], obnova, Zmeny.verze) {
         value = withContext(Dispatchers.IO) {
             when (o.druh) {
                 SeznamDruh.POSLEDNI -> Uloziste.posledniSoubory(ctx)
                 SeznamDruh.AUDIO -> Uloziste.audio(ctx)
                 SeznamDruh.DOKUMENTY -> Uloziste.dokumenty(ctx)
-            }
+            }.also { Uloziste.pamet["seznam-" + o.druh] = it }
         }
     }
     val vybrane = o.vybrane
@@ -115,7 +115,7 @@ fun SeznamObr(o: Obr.Seznam) {
                                     }
                                 },
                                 dlouze = { prepni(m.soubor) }
-                            ) { NahledSouboru(m.soubor, druh) }
+                            ) { NahledSouboru(m.soubor, druh, razitko = m.pridano + m.velikost) }
                         }
                     }
                 }

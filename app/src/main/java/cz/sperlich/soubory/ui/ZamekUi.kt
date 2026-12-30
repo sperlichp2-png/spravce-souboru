@@ -182,7 +182,10 @@ fun ZamekObr(o: Obr.Zamek) {
             is StavSlozky.Volna -> NovyZamek(pad) { kod ->
                 scope.launch {
                     val v = sPrubehem(ctx, "Připravuji zámek… (i několik minut)") {
-                        Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also { Zamky.ulozKopiiKlice(ctx, o.misto, it.first) }
+                        Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also {
+                            Zamky.ulozKopiiKlice(ctx, o.misto, it.first)
+                            (o.misto as? Misto.Lok)?.let { m -> cz.sperlich.soubory.Nahledy.zapomen(m.f) }
+                        }
                     }
                     if (v != null) { Zamky.nastav(o.misto, v.first); zachranny = v } else pokus++
                 }

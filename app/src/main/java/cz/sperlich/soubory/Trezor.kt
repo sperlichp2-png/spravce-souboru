@@ -291,7 +291,7 @@ object Trezor {
                             else -> null
                         }
                     },
-                    smazat = { f.delete() }
+                    smazat = { f.delete().also { if (it) Nahledy.zapomen(f) } }
                 )
             }
 

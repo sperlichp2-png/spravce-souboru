@@ -1,3 +1,9 @@
+## Rychlejší načítání a složky v galerii
+- Náhledy fotek a videí se ukládají, podruhé se ukážou hned; fotka se po klepnutí otevře bez čekání
+- Složky v telefonu i na NAS se při návratu ukážou okamžitě a na pozadí se obnoví
+- Galerie má přepínač Podle dní / Složky (Fotoaparát, Snímky obrazovky, WhatsApp…) a ukazuje všechny fotky, ne jen 2000
+- Náhledy souborů přesunutých do trezoru nebo zamčených složek se hned mažou
+
 ## Tlačítko na aktualizaci
 - Nastavení → Zkontrolovat aktualizaci: najde novou verzi, stáhne ji, ověří podpis a spustí instalaci
 - Na GitHub se aplikace ozve jen po klepnutí na tlačítko

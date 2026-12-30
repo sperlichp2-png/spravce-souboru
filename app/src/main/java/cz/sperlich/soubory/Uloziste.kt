@@ -67,14 +67,21 @@ object Uloziste {
                 val cesta = c.getString(0) ?: continue
                 if (cesta.contains("/.")) continue
                 val f = File(cesta)
-                if (!f.isFile) continue
                 vysledek += MSoubor(f, c.getString(1) ?: f.name, c.getLong(2), c.getLong(3) * 1000L, c.getString(4))
             }
         }
-        return vysledek
+        // Katalog občas drží i smazané soubory. Jeden výpis složky je o hodně rychlejší než ptát se na každý soubor zvlášť.
+        val jmena = HashMap<String, Set<String>>()
+        return vysledek.filter { m ->
+            if (limit in 1..50) m.soubor.isFile
+            else m.soubor.name in jmena.getOrPut(m.soubor.parent ?: "/") { m.soubor.parentFile?.list()?.toHashSet() ?: emptySet() }
+        }
     }
 
-    fun posledniFotky(ctx: Context, limit: Int = 2000) = media(ctx, "media_type IN (1,3)", null, limit)
+    /** Seznamy fotek a souborů z minula, ať se obrazovka otevře hned. */
+    val pamet = PametSeznamu<List<MSoubor>>(8)
+
+    fun posledniFotky(ctx: Context, limit: Int = 0) = media(ctx, "media_type IN (1,3)", null, limit)
 
     /** Kolik místa v hlavním úložišti zabírají jednotlivé druhy souborů. */
     fun rozdeleni(ctx: Context): List<Pair<Druh, Long>> {
@@ -91,8 +98,8 @@ object Uloziste {
         }
         return m.toList()
     }
-    fun obrazky(ctx: Context) = media(ctx, "media_type = 1", null)
-    fun videa(ctx: Context) = media(ctx, "media_type = 3", null)
+    fun obrazky(ctx: Context, limit: Int = 0) = media(ctx, "media_type = 1", null, limit)
+    fun videa(ctx: Context, limit: Int = 0) = media(ctx, "media_type = 3", null, limit)
     fun audio(ctx: Context) = media(ctx, "media_type = 2", null)
     fun dokumenty(ctx: Context) = media(
         ctx,

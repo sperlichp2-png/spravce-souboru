@@ -95,7 +95,9 @@ sealed class Obr {
         val stav = LazyListState()
     }
 
-    class Media(val titulek: String, val druh: MediaDruh) : Obr() {
+    /** [slozka] = jen fotky z jedné složky (album). */
+    class Media(val titulek: String, val druh: MediaDruh, val slozka: File? = null) : Obr() {
+        val stavAlb = LazyGridState()
         val vybrane = mutableStateListOf<File>()
         val stav = LazyGridState()
     }

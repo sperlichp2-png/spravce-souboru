@@ -77,6 +77,7 @@ import coil.compose.AsyncImage
 import cz.sperlich.soubory.Druh
 import cz.sperlich.soubory.Kos
 import cz.sperlich.soubory.Misto
+import cz.sperlich.soubory.Nahledy
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
 import cz.sperlich.soubory.Obr
@@ -85,6 +86,7 @@ import cz.sperlich.soubory.Prubeh
 import cz.sperlich.soubory.Razeni
 import cz.sperlich.soubory.Schranka
 import cz.sperlich.soubory.Trezor
+import cz.sperlich.soubory.Zmeny
 import cz.sperlich.soubory.chybaJmena
 import java.io.File
 
@@ -157,13 +159,20 @@ fun IkonaDruhu(d: Druh, modifier: Modifier = Modifier, velka: Boolean = false) {
     ) { Icon(ikonaDruhu(d), null, tint = b, modifier = Modifier.size(if (velka) 44.dp else 26.dp)) }
 }
 
+/** Náhled z rychlé mezipaměti, ne celá fotka. */
 @Composable
-fun NahledSouboru(f: File, d: Druh, modifier: Modifier = Modifier.size(44.dp), velka: Boolean = false) {
+fun FotoNahled(f: File, razitko: Long, popis: String?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val ctx = LocalContext.current
+    AsyncImage(remember(f, razitko) { Nahledy.pozadavek(ctx, f, razitko) }, popis, modifier, contentScale = contentScale)
+}
+
+@Composable
+fun NahledSouboru(f: File, d: Druh, modifier: Modifier = Modifier.size(44.dp), velka: Boolean = false, razitko: Long = Zmeny.verze.toLong()) {
     if (d == Druh.OBRAZEK || d == Druh.VIDEO) {
         // Ikona pod náhledem je vidět, než se načte, nebo když ho soubor nemá.
         Box(modifier.clip(RoundedCornerShape(12.dp))) {
             IkonaDruhu(d, Modifier.fillMaxSize(), velka)
-            AsyncImage(model = f, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            FotoNahled(f, razitko, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     } else IkonaDruhu(d, modifier, velka)
 }

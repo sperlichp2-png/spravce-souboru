@@ -34,6 +34,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import cz.sperlich.soubory.Druh
 import cz.sperlich.soubory.Misto
+import cz.sperlich.soubory.PametSeznamu
 import cz.sperlich.soubory.Nas
 import cz.sperlich.soubory.Nastaveni
 import cz.sperlich.soubory.Nav
@@ -190,6 +192,8 @@ private fun PripojeniDialog(puvodni: Pripojeni?, zavrit: () -> Unit, ulozit: (Pr
 
 private data class NasVysledek(val seznam: List<VzdSoubor>?, val chyba: String?)
 
+private val pametNas = PametSeznamu<NasVysledek>(60)
+
 @Composable
 fun NasObr(o: Obr.Nas) {
     val ctx = LocalContext.current
@@ -225,11 +229,22 @@ fun NasObr(o: Obr.Nas) {
             }
         }
     }
+    var nacitam by remember { mutableStateOf(false) }
     val vysledek by produceState<NasVysledek?>(null, o.dir, obnova, skryte, Nastaveni.razeni) {
         val d = o.dir ?: return@produceState
-        value = null
-        value = withContext(Dispatchers.IO) {
-            runCatching { Nas.seznam(ctx, o.p, d) }.fold({ NasVysledek(it, null) }, { NasVysledek(null, chybaText(it)) })
+        val klic = "${o.p.id}|$d|$skryte|${Nastaveni.razeni}"
+        // Už jednou otevřená složka se ukáže hned a mezitím se obnoví.
+        value = pametNas[klic]
+        nacitam = true
+        try {
+            value = withContext(Dispatchers.IO) {
+                runCatching { Nas.seznam(ctx, o.p, d) }.fold({ NasVysledek(it, null) }, { NasVysledek(null, chybaText(it)) })
+            }
+            val v = value
+            // Zamčená složka se pozná z obsahu, starý obsah by po odemčení mátl.
+            if (v?.seznam != null && v.seznam.none { it.jmeno == Zamek.SLOZKA }) pametNas[klic] = v else pametNas.zapomen(klic)
+        } finally {
+            nacitam = false
         }
     }
     // Zamčenou složku poznáme až po otevření; místo jejího obsahu se ukáže odemykání.
@@ -268,6 +283,7 @@ fun NasObr(o: Obr.Nas) {
                         zbytek[i] to { o.dir = zaklad.orEmpty() + "/" + zbytek.take(i + 1).joinToString("/") }
                     })
                 }
+                if (nacitam && vysledek != null) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
         bottomBar = {

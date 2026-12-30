@@ -49,6 +49,7 @@ private data class Radek(val f: File, val slozka: Boolean, val velikost: Long, v
     val popis
         get() = when {
             zamek -> "Zamčená složka • ${datumText(zmeneno)}"
+            slozka && pocet < 0 -> datumText(zmeneno)
             slozka -> "${polozek(pocet)} • ${datumText(zmeneno)}"
             else -> "${velikost(velikost)} • ${datumText(zmeneno)}"
         }
@@ -58,12 +59,10 @@ private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek>
     val r = (dir.listFiles() ?: return null)
         .filter { skryte || !it.name.startsWith(".") }
         .map {
-            val d = it.isDirectory
-            Radek(
-                it, d, if (d) 0 else it.length(), it.lastModified(),
-                if (d) it.list()?.count { n -> skryte || !n.startsWith(".") } ?: 0 else 0,
-                if (d) Druh.SLOZKA else druhJmena(it.name), d && File(it, Zamek.SLOZKA).isDirectory
-            )
+            // Všechny údaje jedním dotazem na disk místo tří.
+            val a = runCatching { java.nio.file.Files.readAttributes(it.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull()
+            val d = a?.isDirectory ?: it.isDirectory
+            Radek(it, d, if (d) 0 else a?.size() ?: 0, a?.lastModifiedTime()?.toMillis() ?: 0, if (d) -1 else 0, if (d) Druh.SLOZKA else druhJmena(it.name), false)
         }
     val slozkyPrvni = compareBy<Radek> { !it.slozka }
     return r.sortedWith(
@@ -74,6 +73,13 @@ private fun nactiSlozku(dir: File, skryte: Boolean, razeni: Razeni): List<Radek>
         }
     )
 }
+
+/** Počty položek v podsložkách a zámky. Bývá to nejpomalejší část, proto se doplňují až do zobrazeného seznamu. */
+private fun doplnSlozky(l: List<Radek>, skryte: Boolean) = l.map { r ->
+    if (!r.slozka) r else r.f.list().orEmpty().let { j -> r.copy(pocet = j.count { n -> skryte || !n.startsWith(".") }, zamek = Zamek.SLOZKA in j && File(r.f, Zamek.SLOZKA).isDirectory) }
+}
+
+private val pametSlozek = PametSeznamu<List<Radek>>(40)
 
 /** Hlásí změny ve složce, i když je udělá jiná aplikace. */
 @Composable
@@ -103,9 +109,15 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     val mrizka = Nastaveni.mrizka
     val radky by produceState<Pair<File, List<Radek>?>?>(null, o.dir, obnova, Zmeny.verze, skryte, razeni) {
         val d = o.dir
-        value = d to withContext(Dispatchers.IO) { nactiSlozku(d, skryte, razeni) }
+        val klic = "${d.path}|$skryte|$razeni"
+        val l = withContext(Dispatchers.IO) { nactiSlozku(d, skryte, razeni) }
+        // Když už je něco vidět, počkat na úplná data, ať popisky neproblikávají.
+        if (value?.first != d && pametSlozek[klic] == null) value = d to l
+        val cely = l?.let { withContext(Dispatchers.IO) { doplnSlozky(it, skryte) } }
+        if (cely != null) pametSlozek[klic] = cely else pametSlozek.zapomen(klic)
+        value = d to cely
     }
-    val r = radky?.takeIf { it.first == o.dir }
+    val r = radky?.takeIf { it.first == o.dir } ?: remember(o.dir, skryte, razeni) { pametSlozek["${o.dir.path}|$skryte|$razeni"]?.let { o.dir to it } }
     var dialog by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var pridat by remember { mutableStateOf(false) }
@@ -136,7 +148,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     fun otevriRadek(x: Radek) {
         when {
             vybrane.isNotEmpty() -> prepni(x.f)
-            x.zamek -> Nav.jdi(Obr.Zamek(Misto.Lok(x.f)))
+            x.zamek || (x.slozka && File(x.f, Zamek.SLOZKA).isDirectory) -> Nav.jdi(Obr.Zamek(Misto.Lok(x.f)))
             x.slozka -> jdi(x.f)
             else -> otevriSoubor(ctx, x.f, r?.second.orEmpty().filter { !it.slozka }.map { it.f })
         }
@@ -210,7 +222,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
             else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav, contentPadding = spodek) {
                 items(l, key = { it.f.name }) { x ->
                     RadekSouboru(x.f.name, x.popis, x.f in vybrane, { otevriRadek(x) }, { podrz(x.f) }) {
-                        if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh)
+                        if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh, razitko = x.zmeneno + x.velikost)
                     }
                 }
             }
@@ -259,7 +271,7 @@ private fun Bunka(x: Radek, vybrano: Boolean, klik: () -> Unit, dlouze: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
-            if (x.zamek) IkonaZamku(Modifier.fillMaxSize(), velka = true) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true)
+            if (x.zamek) IkonaZamku(Modifier.fillMaxSize(), velka = true) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true, razitko = x.zmeneno + x.velikost)
             if (vybrano) Icon(Icons.Filled.CheckCircle, "Vybráno", Modifier.align(Alignment.TopEnd).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Text(

@@ -123,6 +123,37 @@ class ObrazovkyTest {
         assertTrue(File(d, "Poznámky.txt").exists())
     }
 
+    @Test fun galerieSlozky() {
+        Nastaveni.alba = false
+        val cam = File(d, "DCIM/Camera").apply { mkdirs() }; val wa = File(d, "WhatsApp Images").apply { mkdirs() }
+        val barvy = listOf(Color.rgb(200, 90, 60), Color.rgb(60, 140, 160), Color.rgb(120, 160, 60), Color.rgb(150, 90, 170))
+        val l = (0..5).map { i -> File(if (i % 3 == 0) wa else cam, "foto$i.jpg").apply { writeBytes(obrazek(barvy[i % 4])) } }
+            .mapIndexed { i, f -> MSoubor(f, f.name, f.length(), System.currentTimeMillis() - i * 1000L, "image/jpeg") }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("media", object : android.content.ContentProvider() {
+            override fun onCreate() = true
+            override fun query(u: android.net.Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): android.database.Cursor =
+                android.database.MatrixCursor(p ?: arrayOf("_id")).apply {
+                    if (p?.size == 5) l.forEach { addRow(arrayOf<Any?>(it.soubor.path, it.nazev, it.velikost, it.pridano / 1000, it.mime)) }
+                }
+            override fun getType(u: android.net.Uri): String? = null
+            override fun insert(u: android.net.Uri, v: android.content.ContentValues?): android.net.Uri? = null
+            override fun delete(u: android.net.Uri, s: String?, a: Array<String>?) = 0
+            override fun update(u: android.net.Uri, v: android.content.ContentValues?, s: String?, a: Array<String>?) = 0
+        })
+        ukaz(Obr.Media("Galerie", cz.sperlich.soubory.ui.MediaDruh.POSLEDNI)); cekej("6 polož"); snimek("20-galerie")
+        c.onNodeWithText("Složky").performClick(); cekej("Fotoaparát"); cekej("WhatsApp – fotky")
+        val ulozene = { File(c.activity.cacheDir, "nahledy").walkTopDown().filter { it.isFile && it.name != ".cesta" }.toList() }
+        pockej { ulozene().size >= 6 }; c.mainClock.advanceTimeBy(500); snimek("21-slozky-galerie")
+        c.onNodeWithText("Fotoaparát").performClick(); cekej("4 polož"); assertEquals(cam, (Nav.zasobnik.last() as Obr.Media).slozka)
+        // Po přesunu do trezoru nesmí náhled zůstat, ostatní ano
+        val pred = ulozene().size; val f = l[1].soubor
+        Trezor.zdrojeZeSouboru(listOf(f)).single().smazat(); assertEquals(pred - 1, ulozene().size)
+        Nahledy.zapomen(wa); assertEquals(pred - 3, ulozene().size)
+        // Zamčená složka se uklidí i po spuštění
+        File(cam, "_ZAMEK").mkdirs(); Nahledy.uklid(); assertEquals(0, ulozene().size)
+        Nastaveni.alba = false
+    }
+
     @Test fun podrzeniNabidneTrezor() {
         val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o); cekej("Faktura leden")
         c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Přesunout do trezoru")

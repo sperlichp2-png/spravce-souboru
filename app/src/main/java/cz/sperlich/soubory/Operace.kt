@@ -232,6 +232,7 @@ object Soubory {
                 if (f.isDirectory) f.walkTopDown().filter { it.isFile }.take(5000).forEach { seznam += it.absolutePath }
                 else seznam += f.absolutePath
             } else {
+                Nahledy.zapomen(f)
                 seznam += f.absolutePath
                 try {
                     ctx.contentResolver.delete(

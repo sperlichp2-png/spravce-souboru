@@ -31,6 +31,8 @@ class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Nastaveni.init(this)
+        Nahledy.init(this)
+        Thread { runCatching { Nahledy.uklid() } }.apply { priority = Thread.MIN_PRIORITY }.start()
         PripojeniUloziste.nacti(this)
         val p = getSharedPreferences("zamky", MODE_PRIVATE)
         Zamek.zarizeni = p.getString("zarizeni", null)
@@ -38,8 +40,8 @@ class App : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .components { add(VideoFrameDecoder.Factory()) }
-        .crossfade(true)
+        .components { add(VideoFrameDecoder.Factory()); add(NahledFetcher.Factory()) }
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.3).build() }
         .build()
 }
 
@@ -93,6 +95,11 @@ object Nastaveni {
     var mrizka: Boolean
         get() = _mrizka.value
         set(v) { _mrizka.value = v; p.edit().putBoolean("mrizka", v).apply() }
+    private val _alba = mutableStateOf(false)
+    /** Galerie rozdělená do složek místo podle dní. */
+    var alba: Boolean
+        get() = _alba.value
+        set(v) { _alba.value = v; p.edit().putBoolean("alba", v).apply() }
     val oblibene: List<String> get() = _oblibene.value
 
     /** Naposledy procházené složky, nejnovější první. */
@@ -126,6 +133,7 @@ object Nastaveni {
         _vzhled.value = runCatching { Vzhled.valueOf(p.getString("vzhled", "SYSTEM")!!) }.getOrDefault(Vzhled.SYSTEM)
         _tapeta.value = p.getBoolean("tapeta", false)
         _mrizka.value = p.getBoolean("mrizka", false)
+        _alba.value = p.getBoolean("alba", false)
         _posledni.value = runCatching { JSONArray(p.getString("posledni", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         _oblibene.value = runCatching { JSONArray(p.getString("oblibene", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
     }
@@ -146,7 +154,7 @@ fun velikost(b: Long): String {
 
 fun datumText(ms: Long): String = SimpleDateFormat("d. M. yyyy  H:mm", CS).format(Date(ms))
 
-fun denKlic(ms: Long): String = SimpleDateFormat("yyyyMMdd", CS).format(Date(ms))
+fun denKlic(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
 
 fun denText(ms: Long): String {
     val dnes = Calendar.getInstance()

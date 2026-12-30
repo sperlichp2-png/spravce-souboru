@@ -124,18 +124,18 @@ fun ProhlizecObr(o: Obr.Prohlizec) {
     if (o.soubory.isEmpty()) { LaunchedEffect(Unit) { Nav.zpet() }; return }
     val stav = rememberPagerState(initialPage = o.start.coerceIn(0, o.soubory.size - 1)) { o.soubory.size }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(state = stav, modifier = Modifier.fillMaxSize(), key = { o.soubory[it].absolutePath }) { i ->
+        HorizontalPager(state = stav, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { o.soubory[it].absolutePath }) { i ->
             val f = o.soubory[i]
             if (druhJmena(f.name) == Druh.VIDEO) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AsyncImage(model = f, contentDescription = f.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    AsyncImage(model = remember(f) { cz.sperlich.soubory.Nahledy.velka(ctx, f) }, contentDescription = f.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     IconButton(onClick = { otevrit(ctx, f) }, modifier = Modifier.size(96.dp)) {
                         Icon(Icons.Filled.PlayCircle, "Přehrát", tint = Color.White, modifier = Modifier.size(88.dp))
                     }
                 }
             } else {
                 Zoom {
-                    AsyncImage(model = f, contentDescription = f.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    AsyncImage(model = remember(f) { cz.sperlich.soubory.Nahledy.velka(ctx, f) }, contentDescription = f.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 }
             }
         }

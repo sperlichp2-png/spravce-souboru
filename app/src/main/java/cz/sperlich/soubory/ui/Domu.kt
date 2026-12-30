@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import cz.sperlich.soubory.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,15 +45,19 @@ internal var posledniData by mutableStateOf(DomuData())
 fun DomuObr() {
     val ctx = LocalContext.current
     LaunchedEffect(Zmeny.verze) {
-        posledniData = withContext(Dispatchers.IO) { posledniData.copy(svazky = Uloziste.svazky(ctx)) }
+        posledniData = withContext(Dispatchers.IO) {
+            posledniData.copy(svazky = Uloziste.svazky(ctx), fotky = runCatching { Uloziste.posledniFotky(ctx, 20).map { it.soubor } }.getOrDefault(emptyList()))
+        }
         posledniData = withContext(Dispatchers.IO) {
             DomuData(
                 posledniData.svazky,
                 runCatching { Uloziste.rozdeleni(ctx) }.getOrDefault(emptyList()),
-                runCatching { Uloziste.posledniFotky(ctx, 20).map { it.soubor } }.getOrDefault(emptyList()),
+                posledniData.fotky,
                 runCatching { Kos.velikost(ctx) }.getOrNull()
             )
         }
+        // Galerie se připraví dopředu, ať se otevře hned.
+        withContext(Dispatchers.IO) { runCatching { Uloziste.pamet[MediaDruh.POSLEDNI.name] = Uloziste.posledniFotky(ctx) } }
     }
     DomuObsah(posledniData)
 }
@@ -93,14 +96,14 @@ fun DomuObsah(d: DomuData) {
 
             if (d.fotky.isNotEmpty()) item {
                 Column {
-                    Nadpis("Poslední fotky", "Zobrazit vše") { Nav.jdi(Obr.Media("Poslední fotky", MediaDruh.POSLEDNI)) }
+                    Nadpis("Poslední fotky", "Zobrazit vše") { Nav.jdi(Obr.Media("Galerie", MediaDruh.POSLEDNI)) }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(d.fotky, key = { it.path }) { f ->
                             Box(
                                 Modifier.size(92.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { Nav.jdi(Obr.Prohlizec(d.fotky, d.fotky.indexOf(f))) }
                             ) {
-                                AsyncImage(f, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                FotoNahled(f, 0, f.name, Modifier.fillMaxSize())
                                 if (druhJmena(f.name) == Druh.VIDEO) Icon(
                                     Icons.Filled.PlayCircle, null, Modifier.align(Alignment.BottomStart).padding(6.dp).size(20.dp), tint = Color.White
                                 )
@@ -242,7 +245,7 @@ private fun KartaUloziste(sv: Svazek, rozdeleni: List<Pair<Druh, Long>>) {
 private fun Kategorie(d: DomuData) {
     data class K(val i: ImageVector, val b: Color, val n: String, val p: String?, val o: () -> Obr)
     val vse = listOf(
-        K(Icons.Filled.Image, barvaDruhu(Druh.OBRAZEK), "Obrázky", null) { Obr.Media("Obrázky", MediaDruh.OBRAZKY) },
+        K(Icons.Filled.Image, barvaDruhu(Druh.OBRAZEK), "Galerie", null) { Obr.Media("Galerie", MediaDruh.POSLEDNI) },
         K(Icons.Filled.Movie, barvaDruhu(Druh.VIDEO), "Videa", null) { Obr.Media("Videa", MediaDruh.VIDEA) },
         K(Icons.Filled.MusicNote, barvaDruhu(Druh.AUDIO), "Audio", null) { Obr.Seznam("Audio", SeznamDruh.AUDIO) },
         K(Icons.Filled.Description, barvaDruhu(Druh.DOKUMENT), "Dokumenty", null) { Obr.Seznam("Dokumenty", SeznamDruh.DOKUMENTY) },
