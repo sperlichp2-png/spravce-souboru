@@ -98,7 +98,7 @@ tasks.register('robolectricSoubory', Copy) {
 dependencies {
     robolectricAndroid 'org.robolectric:android-all-instrumented:14-robolectric-10818077-i7'
     robolectricAndroid15 'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
-    implementation platform('androidx.compose:compose-bom:2024.09.00')
+    implementation platform('androidx.compose:compose-bom:2026.12.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.material3:material3'
@@ -114,7 +114,7 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'androidx.work:work-testing:2.10.0'
     testImplementation 'org.robolectric:robolectric:4.14.1'
-    testImplementation platform('androidx.compose:compose-bom:2024.09.00')
+    testImplementation platform('androidx.compose:compose-bom:2026.12.00')
     testImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }
