@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -42,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import cz.sperlich.soubory.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,13 +84,19 @@ private fun TlacitkoAkce(ikona: ImageVector, popis: String, modifier: Modifier, 
 
 /** Cesta po složkách; klepnutím se skočí o libovolný počet úrovní výš. */
 @Composable
-fun Drobky(casti: List<Pair<String, () -> Unit>>) {
+fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false) {
     val stav = rememberLazyListState()
-    LaunchedEffect(casti.size) { if (casti.isNotEmpty()) stav.scrollToItem(casti.size - 1) }
+    LaunchedEffect(casti.size) { if (casti.isNotEmpty()) stav.scrollToItem(casti.size - if (domu) 0 else 1) }
     LazyRow(
         state = stav, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
         contentPadding = PaddingValues(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically
     ) {
+        if (domu) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { Nav.domu() }) { Icon(Icons.Filled.Home, "Úvodní obrazovka", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+            }
+        }
         itemsIndexed(casti) { i, (nazev, klik) ->
             val posledni = i == casti.lastIndex
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -122,6 +128,24 @@ fun doKose(ctx: Context, soubory: List<File>, hotovo: () -> Unit = {}) {
     }
 }
 
+@Composable
+fun KolizeDialog(pocet: Int, nahradit: String, zrusit: () -> Unit, jdi: (Kolize) -> Unit) {
+    AlertDialog(
+        onDismissRequest = zrusit,
+        title = { Text("Stejné jméno už tu je") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (pocet == 1) "Jedna položka má stejné jméno. Co s ní?" else "$pocet položek má stejné jméno. Co s nimi?")
+                Button(onClick = { jdi(Kolize.OBA) }, Modifier.fillMaxWidth()) { Text("Ponechat obě") }
+                OutlinedButton(onClick = { jdi(Kolize.PRESKOCIT) }, Modifier.fillMaxWidth()) { Text("Přeskočit") }
+                OutlinedButton(onClick = { jdi(Kolize.NAHRADIT) }, Modifier.fillMaxWidth()) { Text(nahradit) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = zrusit) { Text("Zrušit") } }
+    )
+}
+
 /** Vkládání do složky v telefonu; když tam stejné jméno už je, zeptá se. */
 @Composable
 fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
@@ -134,20 +158,7 @@ fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
             Zmeny.nahlas()
         }
     }
-    if (kolize > 0) AlertDialog(
-        onDismissRequest = { kolize = 0 },
-        title = { Text("Stejné jméno už tu je") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (kolize == 1) "Jedna položka má stejné jméno. Co s ní?" else "$kolize položek má stejné jméno. Co s nimi?")
-                Button(onClick = { kolize = 0; jdi(Kolize.OBA) }, Modifier.fillMaxWidth()) { Text("Ponechat obě") }
-                OutlinedButton(onClick = { kolize = 0; jdi(Kolize.PRESKOCIT) }, Modifier.fillMaxWidth()) { Text("Přeskočit") }
-                OutlinedButton(onClick = { kolize = 0; jdi(Kolize.NAHRADIT) }, Modifier.fillMaxWidth()) { Text("Nahradit (staré do koše)") }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { kolize = 0 }) { Text("Zrušit") } }
-    )
+    if (kolize > 0) KolizeDialog(kolize, "Nahradit (staré do koše)", { kolize = 0 }) { kolize = 0; jdi(it) }
     return {
         val pol = Schranka.polozky.filterIsInstance<Polozka.Lok>()
         AppScope.launch {
@@ -159,9 +170,9 @@ fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
     }
 }
 
-/** Akce pro soubory v telefonu. [druhy] = složka v druhém panelu, kam jde kopírovat rovnou, [nabidka] = po podržení první položky se ukáže nabídka. */
+/** Akce pro soubory v telefonu. [druhy] = složka v druhém panelu, kam jde kopírovat rovnou, [nabidka] = po podržení jedné položky se ukáže nabídka. */
 @Composable
-fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: File? = null, nabidka: Boolean = true) {
+fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: File? = null, nabidka: MutableState<Boolean>? = null) {
     val ctx = LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
     val vlozit = if (druhy != null) rememberVlozit(druhy, vycistit = true) else null
@@ -208,28 +219,8 @@ fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = fa
             DropdownMenuItem(text = { Text(x.popis) }, leadingIcon = { Icon(x.ikona, null) }, onClick = { zavri(); x.klik() })
         }
     }
-    // Lišta vzniká s prvním podržením; další položky už se jen přidávají do výběru bez nabídky.
-    var otevrena by remember { mutableStateOf(nabidka && vybrane.size == 1) }
-    if (otevrena && jeden != null) Dialog(onDismissRequest = { otevrena = false }) {
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                Text(
-                    jeden.name, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                (listOf(doTrezoru) + hlavni + dalsi).forEach { x ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { otevrena = false; x.klik() }.padding(horizontal = 24.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(x.ikona, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(20.dp))
-                        Text(x.popis, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                TextButton(onClick = { otevrena = false }, Modifier.align(Alignment.End).padding(end = 12.dp)) { Text("Vybrat další položky") }
-            }
-        }
+    if (nabidka?.value == true) {
+        if (jeden != null) NabidkaDialog(jeden.name, listOf(doTrezoru) + hlavni + dalsi) { nabidka.value = false } else nabidka.value = false
     }
 
     when (dialog) {

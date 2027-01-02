@@ -1,3 +1,11 @@
+## Navigace, NAS a hromadný výběr
+- NAS: nahoře je celá cesta od kořene, tlačítko na skok mezi disky a volba, ve které složce se má NAS otevírat
+- Zpět i šipka vlevo nahoře vedou vždy tam, odkud jsi přišel; domeček v cestě skočí na úvod
+- Při ukládání a kopírování je vidět cílová složka, jde založit novou a změnit místo
+- Hromadný výběr: podržení a tah vybere úsek, klepnutí na ikonu vybere položku, jde obrátit výběr
+- Koš na NAS: smazané věci jdou vrátit, při stejném jménu se aplikace zeptá
+- Nahrávaný soubor se na NAS objeví, až když je celý
+
 ## Ukládání souborů z jiných aplikací
 - Po sdílení do Správce souborů se nejdřív ukáže Kam uložit? s úložišti, NAS, oblíbenými a posledními cestami; uložit jde i rovnou na NAS
 - Dokud soubor není uložený, je dole všude vidět lišta s připomínkou a tlačítkem pro pokračování

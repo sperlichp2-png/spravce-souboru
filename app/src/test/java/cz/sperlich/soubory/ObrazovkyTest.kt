@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -183,6 +184,66 @@ class ObrazovkyTest {
         c.onNodeWithText("Zrušit").performClick(); pockej { Nav.zasobnik.last() is Obr.Domu }
         pockej { c.onAllNodesWithText("Ještě neuloženo").fetchSemanticsNodes().isEmpty() }
         Nastaveni.prepniOblibene(File(d, "Dokumenty"))
+    }
+
+    private fun zpet() { c.runOnUiThread { c.activity.onBackPressedDispatcher.onBackPressed() }; c.waitForIdle() }
+
+    @Test fun navigaceZpet() {
+        Nastaveni.zapomenPosledni()
+        // Z oblíbených rovnou do hloubky: Zpět zavře, neleze po nadřazených
+        val o = Obr.Slozka(d, "Hlavní úložiště", File(d, "Dokumenty")); ukaz(o); cekej("Smlouvy")
+        c.onNodeWithText("Smlouvy").performClick(); cekej("Prázdná složka")
+        c.onNodeWithContentDescription("Zpět").performClick(); c.waitForIdle(); assertEquals(File(d, "Dokumenty"), o.dir)
+        c.onNodeWithText("Hlavní úložiště").performClick(); cekej("Faktura leden"); assertEquals(d, o.dir)
+        zpet(); assertEquals(File(d, "Dokumenty"), o.dir); assertEquals(o, Nav.zasobnik.last())
+        zpet(); assertTrue(Nav.zasobnik.last() is Obr.Domu)
+        c.runOnUiThread { Nav.jdi(Obr.Slozka(d, "Hlavní úložiště", File(d, "Dokumenty"))) }; cekej("Smlouvy")
+        c.onNodeWithContentDescription("Úvodní obrazovka").performClick(); c.waitForIdle(); assertEquals(1, Nav.zasobnik.size)
+        val h = Historie<Int>(); h.odchod(1, 2); h.odchod(2, 3); h.odchod(3, 1); assertTrue(h.prazdna)
+    }
+
+    @Test fun vyberTahemAIkonou() {
+        val o = Obr.Slozka(d, "Hlavní úložiště"); ukaz(o); cekej("Poznámky.txt")
+        fun stred(t: String) = c.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.center
+        val a = stred("Dokumenty"); val z = stred("Foto 2.jpg")
+        c.onRoot().performTouchInput { down(a); advanceEventTime(800); move(); moveTo(androidx.compose.ui.geometry.Offset(a.x, (a.y + z.y) / 2)); moveTo(z); up() }
+        c.waitForIdle(); val n = o.vybrane.size; assertTrue("vybráno $n", n >= 3)
+        assertTrue(File(d, "Dokumenty") in o.vybrane && File(d, "Foto 2.jpg") in o.vybrane)
+        // Po tahu žádná nabídka přes obrazovku
+        assertEquals(0, c.onAllNodesWithText("Vybrat další položky").fetchSemanticsNodes().size); snimek("26-vyber-tahem")
+        c.onNodeWithContentDescription("Obrátit výběr").performClick(); c.waitForIdle(); assertFalse(File(d, "Dokumenty") in o.vybrane)
+        zpet(); assertEquals(0, o.vybrane.size); assertEquals(o, Nav.zasobnik.last())
+        // Klepnutí na ikonu vybere bez otevření
+        val r = c.onNodeWithText("Dokumenty").fetchSemanticsNode().boundsInRoot
+        c.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(r.left + 70f, r.center.y)) }; c.waitForIdle()
+        assertEquals(listOf(File(d, "Dokumenty")), o.vybrane.toList()); assertEquals(d, o.dir)
+        // Podržení jiné položky vybere úsek mezi nimi
+        c.onNodeWithText("Foto 2.jpg").performTouchInput { longClick() }; c.waitForIdle(); assertEquals(n, o.vybrane.size)
+        // Zmizelý soubor nezůstane vybraný
+        File(d, "Foto 2.jpg").delete(); c.runOnUiThread { Zmeny.nahlas() }; pockej { o.vybrane.size == n - 1 }
+    }
+
+    @Test fun nasNavigace() {
+        val heslo = System.getenv("NAS_TEST_HESLO").orEmpty(); org.junit.Assume.assumeTrue(heslo.isNotEmpty())
+        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, "")
+        val dom = try { Nas.domov(c.activity, p) } catch (e: NeznamyServer) { Nas.potvrdit("ui", e.otisk); Nas.domov(c.activity, p) }
+        val j = "ui-" + System.nanoTime(); Nas.novaSlozka(c.activity, p, dom, j); Nas.novaSlozka(c.activity, p, "$dom/$j", "Filmy")
+        val o = Obr.Nas(p).also { it.dir = "$dom/$j" }; ukaz(o); cekej("Filmy"); snimek("27-nas")
+        // Celá cesta od kořene, nad výchozí složku se jde dostat
+        c.onNodeWithText("home").performClick(); cekej("nastest"); assertEquals("/home", o.dir)
+        zpet(); cekej("Filmy"); assertEquals("$dom/$j", o.dir)
+        c.onNodeWithContentDescription("Disky na NAS").performClick(); cekej("Celý NAS"); c.onNodeWithText("Celý NAS (/)").performClick(); pockej { o.dir == "/" }; cekej("etc")
+        zpet(); cekej("Filmy")
+        // Ukládání: je vidět kam, dá se založit složka
+        c.runOnUiThread { Schranka.nastav(listOf(Polozka.Lok(File(d, "Poznámky.txt"))), false) }; cekej("Do složky: $j (NAS)"); snimek("28-nas-vkladani")
+        c.onNodeWithText("Filmy").performClick(); cekej("Do složky: Filmy (NAS)"); cekej("Prázdná složka")
+        c.onNodeWithText("Vložit sem").performClick(); cekej("Poznámky.txt"); pockej { Nas.seznam(c.activity, p, "$dom/$j/Filmy").size == 1 }
+        c.onNodeWithText("Jiné místo").performClick(); cekej("Kam kopírovat?"); c.onNodeWithText("Zrušit").performClick(); pockej { Nav.zasobnik.last() === o }
+        // Mazání jde do koše na NAS
+        pockej { c.onAllNodesWithText("Poznámky.txt").fetchSemanticsNodes().size == 1 }
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Stáhnout do vybrané složky"); c.onNodeWithText("Vybrat další položky").performClick(); c.waitForIdle()
+        c.onNodeWithText("Smazat").performClick(); cekej("Prázdná složka"); pockej { Nas.obsahKose(c.activity, p).any { it.jmeno == "Poznámky.txt" } }
+        Nas.smazatZKose(c.activity, p, Nas.obsahKose(c.activity, p)); Nas.smazat(c.activity, p, listOf("$dom/$j" to true))
     }
 
     @Test fun podrzeniNabidneTrezor() {

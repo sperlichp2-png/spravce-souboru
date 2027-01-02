@@ -2,6 +2,14 @@
 
 package cz.sperlich.soubory.ui
 
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.clickable
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -90,11 +98,18 @@ import cz.sperlich.soubory.Zmeny
 import cz.sperlich.soubory.chybaJmena
 import java.io.File
 
+/** Šipka v liště dělá totéž co Zpět na telefonu. Dřív z vnořené složky skočila rovnou pryč. */
+@Composable
+fun systemoveZpet(): () -> Unit {
+    val d = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    return { if (d != null) d.onBackPressed() else Nav.zpet() }
+}
+
 @Composable
 fun Lista(
     titulek: String = "",
     podtitul: String? = null,
-    zpet: (() -> Unit)? = { Nav.zpet() },
+    zpet: (() -> Unit)? = systemoveZpet(),
     titulekObsah: (@Composable () -> Unit)? = null,
     akce: @Composable RowScope.() -> Unit = {}
 ) {
@@ -116,12 +131,21 @@ fun Lista(
 }
 
 @Composable
-fun VyberLista(pocet: Int, zrusit: () -> Unit, vseVybrat: (() -> Unit)? = null, akce: @Composable RowScope.() -> Unit) {
+fun VyberLista(
+    pocet: Int, zrusit: () -> Unit, vseVybrat: (() -> Unit)? = null, obratit: (() -> Unit)? = null, popis: String? = null, akce: @Composable RowScope.() -> Unit = {}
+) {
     TopAppBar(
-        title = { Text("$pocet vybráno") },
+        title = {
+            Column {
+                Text("$pocet vybráno", maxLines = 1)
+                val t = if (pocet == 1 && obratit != null) "Podrž a táhni, vybereš úsek" else popis
+                if (t != null) Text(t, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
         navigationIcon = { IconButton(onClick = zrusit) { Icon(Icons.Filled.Close, "Zrušit výběr") } },
         actions = {
             if (vseVybrat != null) IconButton(onClick = vseVybrat) { Icon(Icons.Filled.SelectAll, "Vybrat vše") }
+            if (obratit != null) IconButton(onClick = obratit) { Icon(Icons.Filled.Flip, "Obrátit výběr") }
             akce()
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
@@ -185,22 +209,33 @@ fun RadekSouboru(
     klik: () -> Unit,
     dlouze: () -> Unit,
     fajfka: Boolean = true,
+    /** Zapnutý výběr: u nevybraných řádků je prázdné kolečko. */
+    rezim: Boolean = false,
+    /** Podržení řeší celý seznam (výběr tahem) a klepnutí na ikonu řádek rovnou vybere. */
+    tahem: Boolean = false,
     nahled: @Composable () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(16.dp))
             .background(if (vybrano) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .combinedClickable(onClick = klik, onLongClick = dlouze)
+            .then(
+                if (tahem) Modifier.clickable(onClick = klik).semantics { selected = vybrano; onLongClick("Vybrat") { dlouze(); true } }
+                else Modifier.combinedClickable(onClick = klik, onLongClick = dlouze)
+            )
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { nahled() }
+        Box(
+            Modifier.size(44.dp).then(if (tahem) Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = if (vybrano) "Zrušit výběr" else "Vybrat", onClick = dlouze) else Modifier),
+            contentAlignment = Alignment.Center
+        ) { nahled() }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(nazev, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             Text(popis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (vybrano && fajfka) Icon(Icons.Filled.CheckCircle, "Vybráno", tint = MaterialTheme.colorScheme.primary)
+        else if (rezim) Icon(Icons.Filled.RadioButtonUnchecked, null, tint = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -274,27 +309,21 @@ fun PrubehDialog() {
     )
 }
 
-/** Spodní lišta se schránkou – „Vložit sem“. */
+/** Spodní lišta, když něco čeká na uložení nebo vložení. Říká co, kam a jde z ní založit složku i změnit místo. */
 @Composable
-fun SchrankaLista(vlozit: () -> Unit) {
-    val pol = Schranka.polozky
-    if (pol.isEmpty()) return
+fun SchrankaLista(kam: String, povoleno: Boolean = true, novaSlozka: (() -> Unit)? = null, vlozit: () -> Unit) {
+    if (Schranka.polozky.isEmpty()) return
     Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(if (Schranka.ukladam) "Ukládáš" else if (Schranka.vyjmout) "Přesunout" else "Kopírovat", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    if (pol.size == 1) pol[0].jmeno else "${pol.size} položek",
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
+            Text("${Schranka.sloveso}: ${Schranka.popis}", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Do složky: $kam", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { Schranka.vycistit() }) { Text("Zrušit") }
+                TextButton(onClick = { Nav.vyberMista() }) { Text("Jiné místo") }
+                Spacer(Modifier.weight(1f))
+                if (novaSlozka != null) IconButton(onClick = novaSlozka, enabled = povoleno) { Icon(Icons.Filled.CreateNewFolder, "Nová složka") }
+                Button(onClick = vlozit, enabled = povoleno) { Text(if (Schranka.ukladam) "Uložit sem" else if (Schranka.vyjmout) "Přesunout sem" else "Vložit sem") }
             }
-            TextButton(onClick = { Schranka.vycistit() }) { Text("Zrušit") }
-            Button(onClick = vlozit) { Text(if (Schranka.ukladam) "Uložit sem" else "Vložit sem") }
         }
     }
 }
-

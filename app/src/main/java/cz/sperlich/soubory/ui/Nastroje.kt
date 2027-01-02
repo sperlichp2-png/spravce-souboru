@@ -103,6 +103,7 @@ fun HledaniObr(o: Obr.Hledani) {
     }
     LaunchedEffect(Unit) { if (o.text.isEmpty()) runCatching { focus.requestFocus() } }
     BackHandler(vybrane.isNotEmpty()) { vybrane.clear() }
+    val nabidka = remember { mutableStateOf(false) }
     fun prepni(f: File) { if (f in vybrane) vybrane.remove(f) else vybrane.add(f) }
 
     Scaffold(
@@ -123,7 +124,7 @@ fun HledaniObr(o: Obr.Hledani) {
                         )
                     }
                 ) { if (o.text.isNotEmpty()) IconButton(onClick = { o.text = "" }) { Icon(Icons.Filled.Close, "Smazat text") } }
-                else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vybrane.addAll(nalezy.orEmpty()) }) {}
+                else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); vybrane.addAll(nalezy.orEmpty()) }, { val z = nalezy.orEmpty().filter { it !in vybrane }; vybrane.clear(); vybrane.addAll(z) })
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FiltrHledani.entries.forEach { f -> FilterChip(o.filtr == f, { o.filtr = f }, label = { Text(f.popis) }) }
                     FilterChip(o.velke, { o.velke = !o.velke }, label = { Text("Nad 100 MB") })
@@ -132,13 +133,16 @@ fun HledaniObr(o: Obr.Hledani) {
                 if (hleda) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
             }
         },
-        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }, prejmenovat = true) }
+        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }, prejmenovat = true, nabidka = nabidka) }
     ) { pad ->
         val n = nalezy
         when {
             n == null -> Prazdne(pad, "Piš část názvu. Na háčcích, čárkách ani velikosti písmen nezáleží.")
             n.isEmpty() -> if (!hleda) Prazdne(pad, "Nic jsem nenašel")
-            else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(
+                Modifier.padding(pad).fillMaxSize().vyberTahem(o.stav, remember(n) { n.map { it.path } }, { k -> n.firstOrNull { it.path == k } }, vybrane) { nabidka.value = true },
+                state = o.stav, contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
                 item {
                     Text(
                         if (n.size >= MAX_NALEZU) "Prvních $MAX_NALEZU nálezů, upřesni hledání" else "Nalezeno: ${n.size}",
@@ -154,7 +158,7 @@ fun HledaniObr(o: Obr.Hledani) {
                             d -> Nav.jdi(Obr.Slozka(o.koren, o.nazev, f))
                             else -> otevriSoubor(ctx, f)
                         }
-                    }, dlouze = { prepni(f) }) { NahledSouboru(f, if (d) Druh.SLOZKA else druhJmena(f.name)) }
+                    }, dlouze = { prepni(f) }, rezim = vybrane.isNotEmpty(), tahem = true) { NahledSouboru(f, if (d) Druh.SLOZKA else druhJmena(f.name)) }
                 }
             }
         }
@@ -183,7 +187,7 @@ fun RozborObr(o: Obr.Rozbor) {
                 }
             }
         },
-        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }, nabidka = false) }
+        bottomBar = { if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear() }) }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (o.zalozka) {

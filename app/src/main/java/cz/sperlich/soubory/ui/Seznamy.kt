@@ -73,14 +73,17 @@ fun SeznamObr(o: Obr.Seznam) {
         }
     }
     val vybrane = o.vybrane
+    val nabidka = remember { mutableStateOf(false) }
     BackHandler(vybrane.isNotEmpty()) { vybrane.clear() }
     fun prepni(f: File) { if (f in vybrane) vybrane.remove(f) else vybrane.add(f) }
 
     Scaffold(topBar = {
         if (vybrane.isEmpty()) Lista(o.titulek, data?.let { "${it.size} souborů" })
-        else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }) {}
+        else VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }, {
+            val z = data.orEmpty().map { it.soubor }.filter { it !in vybrane }; vybrane.clear(); vybrane.addAll(z)
+        }, data?.let { d -> popisVyberu(0, d.filter { it.soubor in vybrane }.sumOf { it.velikost }) })
     }, bottomBar = {
-        if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true)
+        if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true, nabidka = nabidka)
     }) { pad ->
         val d = data
         when {
@@ -91,7 +94,11 @@ fun SeznamObr(o: Obr.Seznam) {
                 val skupiny = remember(d) {
                     if (o.druh == SeznamDruh.POSLEDNI) d.groupBy { denKlic(it.pridano) } else mapOf("" to d)
                 }
-                LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav) {
+                val podleCesty = remember(d) { d.associate { (it.soubor.absolutePath as Any) to it.soubor } }
+                LazyColumn(
+                    Modifier.padding(pad).fillMaxSize().vyberTahem(o.stav, remember(d) { skupiny.values.flatten().map { it.soubor.absolutePath } }, { podleCesty[it] }, vybrane) { nabidka.value = true },
+                    state = o.stav
+                ) {
                     skupiny.forEach { (den, polozky) ->
                         if (den.isNotEmpty()) item(key = "den-$den") {
                             Text(
@@ -114,7 +121,7 @@ fun SeznamObr(o: Obr.Seznam) {
                                         else -> otevriSoubor(ctx, m.soubor)
                                     }
                                 },
-                                dlouze = { prepni(m.soubor) }
+                                dlouze = { prepni(m.soubor) }, rezim = vybrane.isNotEmpty(), tahem = true
                             ) { NahledSouboru(m.soubor, druh, razitko = m.pridano + m.velikost) }
                         }
                     }
@@ -234,7 +241,7 @@ fun KosObr() {
                             DropdownMenuItem(text = { Text("Obnovit") }, onClick = { menu = false; obnovit(listOf(p)) })
                             DropdownMenuItem(text = { Text("Smazat trvale") }, onClick = {
                                 menu = false
-                                scope.launch { sPrubehem(ctx, "Mažu…") { Kos.smazat(listOf(p)) }; obnova++ }
+                                vybrane.clear(); vybrane.add(p); mazatVybrane = true
                             })
                         }
                     }

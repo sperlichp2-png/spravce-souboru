@@ -28,7 +28,7 @@ fun UlozitObr() {
     val posledni = Nastaveni.posledni.filter { it !in oblibene }.take(5)
     val slozka = barvaDruhu(Druh.SLOZKA)
     val hlavni = MaterialTheme.colorScheme.primary
-    Scaffold(topBar = { Lista("Kam uložit?", Schranka.popis) }) { pad ->
+    Scaffold(topBar = { Lista(if (Schranka.ukladam) "Kam uložit?" else if (Schranka.vyjmout) "Kam přesunout?" else "Kam kopírovat?", Schranka.popis) }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
                 Skupina("Místo") {
@@ -60,13 +60,13 @@ fun CekaNaVlozeni() {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (vyber) "Otevři složku a dej Uložit sem" else if (Schranka.ukladam) "Ještě neuloženo" else if (Schranka.vyjmout) "Čeká na přesunutí" else "Čeká na zkopírování",
+                    if (vyber) (if (Schranka.ukladam) "Otevři složku a dej Uložit sem" else if (Schranka.vyjmout) "Otevři složku a dej Přesunout sem" else "Otevři složku a dej Vložit sem") else if (Schranka.ukladam) "Ještě neuloženo" else if (Schranka.vyjmout) "Čeká na přesunutí" else "Čeká na zkopírování",
                     style = MaterialTheme.typography.labelLarge
                 )
                 Text(Schranka.popis, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton({ Schranka.vycistit() }) { Text("Zrušit") }
-            if (!vyber && Schranka.ukladam) Button({ Nav.jdi(Obr.Ulozit) }) { Text("Vybrat místo") }
+            if (!vyber) Button({ Nav.vyberMista() }) { Text("Vybrat místo") }
         }
     }
 }

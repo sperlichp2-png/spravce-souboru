@@ -2,6 +2,11 @@
 
 package cz.sperlich.soubory.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import android.os.FileObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -126,25 +131,26 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     Hlidac(o.dir) { obnova++ }
     ZapisCestu(o.dir.takeIf { it != o.koren }?.absolutePath)
 
-    fun jdi(d: File) { o.posledni[o.dir.absolutePath] = o.stav.firstVisibleItemIndex; o.dir = d }
+    val nabidka = remember { mutableStateOf(false) }
+    fun jdi(d: File) {
+        o.posledni[o.dir.absolutePath] = if (mrizka) o.stavMrizky.firstVisibleItemIndex else o.stav.firstVisibleItemIndex
+        o.historie.odchod(o.dir, d); o.dir = d
+    }
     LaunchedEffect(o.dir, r != null) {
         if (r != null && o.posledniDir != o.dir) {
-            if (o.posledniDir != null) o.posledni.remove(o.dir.absolutePath).let { i -> o.stav.scrollToItem(i ?: 0); if (i == null) o.stavMrizky.scrollToItem(0) }
+            if (o.posledniDir != null) o.posledni.remove(o.dir.absolutePath).let { i -> o.stav.scrollToItem(i ?: 0); o.stavMrizky.scrollToItem(i ?: 0) }
             o.posledniDir = o.dir
         }
     }
-    BackHandler(aktivni && (vybrane.isNotEmpty() || o.dir != o.koren)) {
-        if (vybrane.isNotEmpty()) vybrane.clear() else jdi(o.dir.parentFile ?: o.koren)
+    BackHandler(aktivni && (vybrane.isNotEmpty() || !o.historie.prazdna)) {
+        if (vybrane.isNotEmpty()) vybrane.clear() else o.historie.zpet()?.let { o.dir = it }
+    }
+    // Co mezitím ze složky zmizelo, nesmí zůstat neviditelně vybrané.
+    LaunchedEffect(radky) {
+        val l = radky?.takeIf { it.first == o.dir }?.second ?: return@LaunchedEffect
+        if (vybrane.isNotEmpty()) { val s = l.mapTo(HashSet()) { it.f }; vybrane.retainAll(s) }
     }
     fun prepni(f: File) { if (f in vybrane) vybrane.remove(f) else vybrane.add(f) }
-    /** Druhé podržení vybere celý úsek od naposledy vybrané položky. */
-    fun podrz(f: File) {
-        val l = r?.second?.map { it.f } ?: return
-        val a = vybrane.lastOrNull()?.let { l.indexOf(it) } ?: -1
-        val b = l.indexOf(f)
-        if (a < 0 || f in vybrane) prepni(f)
-        else (if (a < b) l.subList(a, b + 1) else l.subList(b, a + 1).reversed()).forEach { if (it !in vybrane) vybrane.add(it) }
-    }
     fun otevriRadek(x: Radek) {
         when {
             vybrane.isNotEmpty() -> prepni(x.f)
@@ -185,16 +191,18 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
                     }
                 } else VyberLista(vybrane.size, { vybrane.clear() }, {
                     vybrane.clear(); r?.second?.let { l -> vybrane.addAll(l.map { it.f }) }
-                }) {}
+                }, {
+                    val z = r?.second.orEmpty().map { it.f }.filter { it !in vybrane }; vybrane.clear(); vybrane.addAll(z)
+                }, r?.second?.filter { it.f in vybrane }?.let { l -> popisVyberu(l.count { it.slozka }, l.sumOf { it.velikost }) })
                 if (vybrane.isEmpty() && o.dir != o.koren) {
                     val casti = generateSequence(o.dir) { if (it == o.koren) null else it.parentFile }.toList().asReversed()
-                    Drobky(casti.map { d -> (if (d == o.koren) o.nazev else d.name) to { jdi(d) } })
+                    Drobky(casti.map { d -> (if (d == o.koren) o.nazev else d.name) to { jdi(d) } }, domu = druhy == null)
                 }
             }
         },
         bottomBar = {
-            if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true, druhy = druhy)
-            else SchrankaLista(vlozit)
+            if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true, druhy = druhy, nabidka = nabidka)
+            else SchrankaLista(if (o.dir == o.koren) o.nazev else o.dir.name, r?.second != null, { dialog = "slozka" }, vlozit)
         },
         floatingActionButton = {
             if (vybrane.isEmpty() && Schranka.polozky.isEmpty()) Box {
@@ -208,20 +216,22 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     ) { pad ->
         val l = r?.second
         val spodek = PaddingValues(bottom = 96.dp)
+        val klice = remember(l) { l.orEmpty().map { it.f.name } }
+        val podleJmena = remember(l) { l.orEmpty().associate { (it.f.name as Any) to it.f } }
         when {
             r == null -> Nacitani(pad)
             l == null -> Prazdne(pad, "Tuhle složku systém nedovolí otevřít")
             l.isEmpty() -> Prazdne(pad, "Prázdná složka")
             mrizka -> LazyVerticalGrid(
-                GridCells.Adaptive(104.dp), Modifier.padding(pad).fillMaxSize(), state = o.stavMrizky,
+                GridCells.Adaptive(104.dp), Modifier.padding(pad).fillMaxSize().vyberTahem(o.stavMrizky, klice, { podleJmena[it] }, vybrane, 8.dp) { nabidka.value = true }, state = o.stavMrizky,
                 contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(l, key = { it.f.name }) { x -> Bunka(x, x.f in vybrane, { otevriRadek(x) }, { podrz(x.f) }) }
+                items(l, key = { it.f.name }) { x -> Bunka(x, x.f in vybrane, vybrane.isNotEmpty(), { otevriRadek(x) }, { prepni(x.f) }) }
             }
-            else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), state = o.stav, contentPadding = spodek) {
+            else -> LazyColumn(Modifier.padding(pad).fillMaxSize().vyberTahem(o.stav, klice, { podleJmena[it] }, vybrane) { nabidka.value = true }, state = o.stav, contentPadding = spodek) {
                 items(l, key = { it.f.name }) { x ->
-                    RadekSouboru(x.f.name, x.popis, x.f in vybrane, { otevriRadek(x) }, { podrz(x.f) }) {
+                    RadekSouboru(x.f.name, x.popis, x.f in vybrane, { otevriRadek(x) }, { prepni(x.f) }, rezim = vybrane.isNotEmpty(), tahem = true) {
                         if (x.zamek) IkonaZamku(Modifier.fillMaxSize()) else NahledSouboru(x.f, x.druh, razitko = x.zmeneno + x.velikost)
                     }
                 }
@@ -234,7 +244,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
             dialog = null
             AppScope.launch {
                 val ok = withContext(Dispatchers.IO) { File(o.dir, jmeno).mkdir() }
-                if (!ok) zprava(ctx, "Složku nejde vytvořit, možná už existuje") else obnova++
+                if (!ok) zprava(ctx, "Složku nejde vytvořit, možná už existuje") else if (Schranka.polozky.isNotEmpty()) jdi(File(o.dir, jmeno)) else obnova++
             }
         }, zrusit = { dialog = null })
         "text" -> TextDialog("Nový textový soubor", "Poznámka.txt", ok = { jmeno ->
@@ -247,6 +257,12 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
         }, zrusit = { dialog = null })
     }
 }
+
+/** „2 složky • soubory 14 MB“ */
+fun popisVyberu(slozek: Int, bajtu: Long) = listOfNotNull(
+    if (slozek == 0) null else if (slozek == 1) "1 složka" else if (slozek < 5) "$slozek složky" else "$slozek složek",
+    if (bajtu > 0) "soubory ${velikost(bajtu)}" else null
+).joinToString(" • ").ifEmpty { null }
 
 @Composable
 fun PolozkyRazeni(zavri: () -> Unit) {
@@ -263,16 +279,19 @@ fun PolozkyRazeni(zavri: () -> Unit) {
 }
 
 @Composable
-private fun Bunka(x: Radek, vybrano: Boolean, klik: () -> Unit, dlouze: () -> Unit) {
+private fun Bunka(x: Radek, vybrano: Boolean, rezim: Boolean, klik: () -> Unit, dlouze: () -> Unit) {
     Column(
         Modifier.clip(RoundedCornerShape(16.dp))
             .background(if (vybrano) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
-            .combinedClickable(onClick = klik, onLongClick = dlouze).padding(6.dp),
+            .clickable(onClick = klik).semantics { selected = vybrano; onLongClick("Vybrat") { dlouze(); true } }.padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
             if (x.zamek) IkonaZamku(Modifier.fillMaxSize(), velka = true) else NahledSouboru(x.f, x.druh, Modifier.fillMaxSize(), velka = true, razitko = x.zmeneno + x.velikost)
-            if (vybrano) Icon(Icons.Filled.CheckCircle, "Vybráno", Modifier.align(Alignment.TopEnd).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
+            if (vybrano || rezim) Icon(
+                if (vybrano) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, if (vybrano) "Vybráno" else null,
+                Modifier.align(Alignment.TopEnd).padding(4.dp), tint = if (vybrano) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            )
         }
         Text(
             x.f.name, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, minLines = 2, maxLines = 2,

@@ -382,17 +382,21 @@ object Nas {
             ch.mkdir(c)
             (f.listFiles() ?: throw IOException("Složku ${f.name} nejde přečíst")).forEach { nahrajStrom(ch, it, spoj(c, it.name), pricti) }
         } else {
+            // Pod skrytým jménem, na místo až celý: neúplný soubor se nikdy netváří jako hotový.
+            val cast = spoj(rodic(c), ".nahravam-${java.util.UUID.randomUUID()}")
             try {
-                f.inputStream().use { ch.put(it, u(c), Monitor(pricti), ChannelSftp.OVERWRITE) }
+                f.inputStream().use { ch.put(it, u(cast), Monitor(pricti), ChannelSftp.OVERWRITE) }
             } catch (e: Exception) {
-                throw IOException("Nahrávání ${f.name} se přerušilo, na NAS mohl zůstat neúplný soubor „${c.substringAfterLast('/')}“ (${e.message})", e)
+                throw IOException("Nahrávání ${f.name} se přerušilo (${e.message}). Soubor na NAS není, zkus to znovu.", e)
             }
             if (Prubeh.zruseno) {
-                runCatching { ch.rm(u(c)) }
+                runCatching { ch.rm(u(cast)) }
                 throw Zruseno()
             }
-            if (ch.stat(u(c)).size != f.length()) throw IOException("${f.name} se nenahrál celý")
-            runCatching { ch.setMtime(u(c), (f.lastModified() / 1000).toInt()) }
+            if (ch.stat(u(cast)).size != f.length()) { runCatching { ch.rm(u(cast)) }; throw IOException("${f.name} se nenahrál celý") }
+            runCatching { ch.setMtime(u(cast), (f.lastModified() / 1000).toInt()) }
+            if (existuje(ch, c)) { ch.rm(u(cast)); throw IOException("„${c.substringAfterLast('/')}“ mezitím na NAS vznikl, nic se nepřepsalo") }
+            ch.rename(u(cast), u(c))
         }
     }
 
@@ -422,6 +426,109 @@ object Nas {
         cesty.forEach { c ->
             if (rodic(c) != cil.trimEnd('/').ifEmpty { "/" }) ch.rename(u(c), u(volneVzd(ch, cil, c.trimEnd('/').substringAfterLast('/'))))
         }
+    }
+
+    /** Disky a sdílené složky, kde na Raspberry s OMV bývají data. Ve stromu od / by se hledaly těžko. */
+    fun mista(ctx: Context, p: Pripojeni): List<Pair<String, String>> = s(ctx, p, opakovat = true) { ch ->
+        fun slozky(c: String) = try {
+            polozky(ch, c).filter { e -> !e.filename.startsWith(".") && (e.attrs.isDir || (e.attrs.isLink && runCatching { ch.stat(u(spoj(c, e.filename))).isDir }.getOrDefault(false))) }
+                .map { it.filename to spoj(c, it.filename) }
+        } catch (e: com.jcraft.jsch.SftpException) {
+            if (spojeniVPoradku(e)) emptyList() else throw e
+        }
+        val disky = slozky("/srv").filter { it.first !in setOf("ftp", "salt", "pillar", "pool", "tftp") } + slozky("/media").flatMap { x -> slozky(x.second).ifEmpty { listOf(x) } } + slozky("/mnt")
+        (disky + slozky("/sharedfolders") + slozky("/export")).map { nazev(it.first) to it.second }
+    }
+
+    /** OMV pojmenovává disky dev-disk-by-uuid-…, to nikomu nic neřekne. */
+    fun nazev(jmeno: String): String = Regex("^dev-disk-by-(uuid|label|id)-(.+)$").find(jmeno)?.let { m ->
+        if (m.groupValues[1] == "label") m.groupValues[2] else "Disk ${m.groupValues[2].takeLast(4)}"
+    } ?: jmeno
+
+    // ---------- koš na NAS ----------
+    // <složka>/.Kos_Spravce/<čas>-<pořadí>/{.puvod, <jméno>}; vždy na stejném disku, takže se jen přejmenuje.
+
+    data class VKosi(val dir: String, val jmeno: String, val puvodni: String, val slozka: Boolean, val kdy: Long)
+
+    const val KOS = ".Kos_Spravce"
+    private const val PUVOD = ".puvod"
+
+    private fun znameKose(ctx: Context, p: Pripojeni): Set<String> = prefsKose(ctx).getStringSet(p.id, emptySet()).orEmpty()
+    private fun prefsKose(ctx: Context) = ctx.getSharedPreferences("nas-kose", Context.MODE_PRIVATE)
+
+    private fun predci(c: String) = generateSequence(rodic(c)) { if (it == "/") null else rodic(it) }.filter { it != "/" }.toList().asReversed()
+
+    /** Vrátí, co je v koši, a cesty, u kterých to nešlo (typicky chybí právo zápisu nad složkou). */
+    fun doKose(ctx: Context, p: Pripojeni, cesty: List<String>): Pair<List<VKosi>, List<String>> = s(ctx, p) { ch ->
+        val hotovo = ArrayList<VKosi>()
+        val neslo = ArrayList<String>()
+        val spatne = HashSet<String>()
+        val ted = System.currentTimeMillis()
+        cesty.map { it.trimEnd('/') }.forEachIndexed { i, c ->
+            val jmeno = c.substringAfterLast('/')
+            var ok = false
+            if (jmeno.isNotEmpty() && "/$KOS" !in c) for (a in predci(c)) {
+                if (a in spatne) continue
+                val kos = spoj(a, KOS)
+                val d = spoj(kos, "$ted-$i")
+                var nahore = false; var zalozeno = false
+                try {
+                    val at = try { ch.lstat(u(kos)) } catch (e: com.jcraft.jsch.SftpException) { if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw e }
+                    if (at == null) { ch.mkdir(kos); nahore = true; runCatching { ch.chmod(448, u(kos)) } }
+                    // Podstrčený odkaz by soubory odvedl jinam.
+                    else if (!at.isDir) throw com.jcraft.jsch.SftpException(ChannelSftp.SSH_FX_PERMISSION_DENIED, "koš není složka")
+                    ch.mkdir(d); zalozeno = true
+                    ch.put(c.byteInputStream(), u(spoj(d, PUVOD)), ChannelSftp.OVERWRITE)
+                    val dir = ch.lstat(u(c)).isDir
+                    ch.rename(u(c), u(spoj(d, jmeno)))
+                    hotovo += VKosi(d, jmeno, c, dir, ted)
+                    val z = znameKose(ctx, p)
+                    if (kos !in z) prefsKose(ctx).edit().putStringSet(p.id, z + kos).apply()
+                    ok = true
+                    break
+                } catch (e: com.jcraft.jsch.SftpException) {
+                    if (!spojeniVPoradku(e)) throw e
+                    if (zalozeno) { runCatching { ch.rm(u(spoj(d, PUVOD))) }; runCatching { ch.rmdir(u(d)) } }
+                    if (nahore) runCatching { ch.rmdir(u(kos)) }
+                    spatne += a
+                }
+            }
+            if (!ok) neslo += c
+        }
+        hotovo to neslo
+    }
+
+    fun obsahKose(ctx: Context, p: Pripojeni): List<VKosi> = s(ctx, p, opakovat = true) { ch ->
+        // Po přeinstalaci aplikace se zná jen výchozí složka, proto se zkusí i nad ní.
+        val domov = runCatching { if (p.slozka.isNotBlank()) p.slozka.trim() else ch.pwd() }.getOrNull()
+        val kose = znameKose(ctx, p) + domov?.let { d -> (predci(d) + d).map { spoj(it, KOS) } }.orEmpty()
+        kose.filter { existuje(ch, it) }.flatMap { kos ->
+            polozky(ch, kos).filter { it.attrs.isDir && !it.attrs.isLink }.mapNotNull { e ->
+                val d = spoj(kos, e.filename)
+                val v = polozky(ch, d).firstOrNull { it.filename != PUVOD } ?: return@mapNotNull null
+                val puvodni = runCatching { if (ch.lstat(u(spoj(d, PUVOD))).size > 8192) null else ch.get(u(spoj(d, PUVOD))).use { String(it.readBytes()) } }.getOrNull()
+                    ?.takeIf { it.startsWith("/") && "/../" !in "$it/" && '\n' !in it } ?: spoj(rodic(kos), v.filename)
+                VKosi(d, v.filename, puvodni, v.attrs.isDir, e.filename.substringBefore('-').toLongOrNull() ?: (e.attrs.mTime * 1000L))
+            }
+        }.sortedByDescending { it.kdy }
+    }
+
+    private fun vKosi(v: VKosi) { if (!Regex(".*/\\.Kos_Spravce/[0-9]+-[0-9]+$").matches(v.dir)) throw IOException("Tohle v koši není") }
+
+    /** Vrátí na původní místo; obsazené jméno nepřepíše. */
+    fun obnovitZKose(ctx: Context, p: Pripojeni, l: List<VKosi>) = s(ctx, p) { ch ->
+        for (v in l) {
+            vKosi(v)
+            val cil = rodic(v.puvodni)
+            for (a in predci(v.puvodni)) if (!existuje(ch, a)) ch.mkdir(a)
+            ch.rename(u(spoj(v.dir, v.jmeno)), u(volneVzd(ch, cil, v.puvodni.substringAfterLast('/'))))
+            runCatching { ch.rm(u(spoj(v.dir, PUVOD))) }
+            runCatching { ch.rmdir(u(v.dir)) }
+        }
+    }
+
+    fun smazatZKose(ctx: Context, p: Pripojeni, l: List<VKosi>) = s(ctx, p) { ch ->
+        for (v in l) { vKosi(v); smazStrom(ch, v.dir, true); if (Prubeh.zruseno) throw Zruseno() }
     }
 
     /** Projde připojení krok za krokem a řekne, kde přesně to vázne. */

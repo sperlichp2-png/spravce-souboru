@@ -52,7 +52,7 @@ abstract class CilZalohy : Closeable {
         const val VERZE = "_STARSI_VERZE"
         const val ZNACKA = ".zaloha-spravce"
         const val CAST = ".zaloha-cast-"
-        fun pomocne(jmeno: String) = jmeno == VERZE || jmeno == ZNACKA || jmeno.startsWith(CAST)
+        fun pomocne(jmeno: String) = jmeno == VERZE || jmeno == Nas.KOS || jmeno == ZNACKA || jmeno.startsWith(CAST)
         const val V_ZAMKU = "Cíl je uvnitř zamčené složky, tam zálohovat nejde. Vyber jinou složku."
     }
 }

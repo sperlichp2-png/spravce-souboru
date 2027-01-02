@@ -79,6 +79,7 @@ import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
 import cz.sperlich.soubory.ui.CekaNaVlozeni
+import cz.sperlich.soubory.ui.KosNasObr
 import cz.sperlich.soubory.ui.UlozitObr
 import cz.sperlich.soubory.ui.ZalohaUpravaObr
 import cz.sperlich.soubory.ui.ZalohyObr
@@ -95,6 +96,8 @@ sealed class Obr {
     class Slozka(val koren: File, val nazev: String, start: File = koren) : Obr() {
         var dir by mutableStateOf(start)
         var posledniDir: File? = null
+        /** Zpět vede tam, odkud se sem přišlo. Složka otevřená z oblíbených se jím zavře, místo aby lezla k nadřazeným. */
+        val historie = Historie<File>()
         /** Kde byl seznam posunutý, když se z něj odešlo hlouběji. */
         val posledni = HashMap<String, Int>()
         val stavMrizky = LazyGridState()
@@ -159,9 +162,15 @@ sealed class Obr {
     class Nas(val p: Pripojeni) : Obr() {
         var dir by mutableStateOf<String?>(null)
         var domov: String? = null
+        val historie = Historie<String>()
+        val posledni = HashMap<String, Int>()
+        var posledniDir: String? = null
         val vybrane = mutableStateListOf<VzdSoubor>()
         val stav = LazyListState()
     }
+
+    /** Koš na NAS. */
+    class KosNas(val p: Pripojeni) : Obr()
 
     class Zamek(val misto: Misto) : Obr() {
         var dir by mutableStateOf("")
@@ -173,10 +182,25 @@ sealed class Obr {
     class TrezorFoto(val polozky: List<VTrezoru>, val start: Int) : Obr()
 }
 
+/** Cesta zpátky. Návrat do složky, kterou už se prošlo, ji zkrátí místo prodloužení. */
+class Historie<T> {
+    private val l = androidx.compose.runtime.mutableStateListOf<T>()
+    val prazdna get() = l.isEmpty()
+    fun odchod(odkud: T, kam: T) {
+        val i = l.indexOf(kam)
+        if (i >= 0) while (l.size > i) l.removeAt(l.lastIndex) else if (odkud != kam) l.add(odkud)
+    }
+    fun zpet(): T? = if (l.isEmpty()) null else l.removeAt(l.lastIndex)
+}
+
 object Nav {
     val zasobnik = mutableStateListOf<Obr>(Obr.Domu)
     fun jdi(o: Obr) { zasobnik.add(o) }
     fun zpet() { if (zasobnik.size > 1) zasobnik.removeAt(zasobnik.lastIndex) }
+    fun domu() { while (zasobnik.size > 1) zasobnik.removeAt(zasobnik.lastIndex) }
+
+    /** Výběr místa pro to, co čeká ve schránce. Složka, ze které se odchází, zůstane pod Zpět. */
+    fun vyberMista() { zasobnik.removeAll { it is Obr.Ulozit }; jdi(Obr.Ulozit) }
 }
 
 class MainActivity : ComponentActivity() {
@@ -228,7 +252,7 @@ class MainActivity : ComponentActivity() {
             }
             Schranka.nastav(pol, false)
             // Vždy od začátku: nejdřív výběr místa, ne složka, ve které aplikace zrovna zůstala.
-            while (Nav.zasobnik.size > 1) Nav.zasobnik.removeAt(Nav.zasobnik.lastIndex)
+            Nav.domu()
             cz.sperlich.soubory.ui.Menu.zavrit()
             Nav.jdi(Obr.Ulozit)
         }
@@ -272,7 +296,7 @@ class MainActivity : ComponentActivity() {
 internal fun Hlavni() {
     val o = Nav.zasobnik.last()
     // Odemčený obsah a kódy se nemají objevit na snímku obrazovky ani v přehledu aplikací.
-    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor || o is Obr.NasSeznam || o is Obr.Nas
+    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor || o is Obr.NasSeznam || o is Obr.Nas || o is Obr.KosNas
     val okno = (LocalContext.current as? android.app.Activity)?.window
     LaunchedEffect(tajne) {
         val f = android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -282,7 +306,7 @@ internal fun Hlavni() {
     }
     BackHandler(Nav.zasobnik.size > 1) { Nav.zpet() }
     // Po uložení nebo zrušení už výběr místa nemá smysl, Zpět ho přeskočí.
-    LaunchedEffect(Schranka.ukladam) { if (!Schranka.ukladam && Nav.zasobnik.size > 1) Nav.zasobnik.removeAll { it is Obr.Ulozit } }
+    LaunchedEffect(Schranka.polozky.isEmpty()) { if (Schranka.polozky.isEmpty() && Nav.zasobnik.size > 1) Nav.zasobnik.removeAll { it is Obr.Ulozit } }
     // Složky mají vlastní lištu s tlačítkem Vložit, jinde se aspoň připomene, že něco čeká.
     val ceka = Schranka.polozky.isNotEmpty() && o !is Obr.Slozka && o !is Obr.Nas && o !is Obr.DvaPanely && o !is Obr.Prohlizec && o !is Obr.TrezorFoto && o !is Obr.Editor
     Column(Modifier.fillMaxSize()) {
@@ -329,6 +353,7 @@ private fun ObsahObrazovky(o: Obr) {
             is Obr.Trezor -> TrezorObr()
             is Obr.NasSeznam -> NasSeznamObr()
             is Obr.Zalohy -> ZalohyObr()
+            is Obr.KosNas -> KosNasObr(o)
             is Obr.Ulozit -> UlozitObr()
             is Obr.ZalohaUprava -> ZalohaUpravaObr(o)
             is Obr.Nas -> NasObr(o)

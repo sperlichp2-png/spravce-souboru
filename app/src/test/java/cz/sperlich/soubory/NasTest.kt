@@ -54,6 +54,32 @@ class NasTest {
         Nas.smazat(ctx, p(), listOf(koren to true))
     }
 
+    @Test fun kosNaNas() {
+        val koren = Nas.spoj(pripoj(), "kos-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
+        val z = tmp.newFolder("Sbírka [1]"); File(z, "a*.txt").writeText("hvězda"); val f = tmp.newFile("foto.jpg").apply { writeText("jedna") }
+        Nas.nahrat(ctx, p(), listOf(z, f), koren)
+        fun jmena() = Nas.seznam(ctx, p(), koren).map { it.jmeno }
+        val (v, neslo) = Nas.doKose(ctx, p(), listOf("$koren/Sbírka [1]", "$koren/foto.jpg")); assertEquals(0, neslo.size); assertEquals(2, v.size); assertEquals(0, jmena().size)
+        val k = Nas.obsahKose(ctx, p()); assertEquals(setOf("$koren/Sbírka [1]", "$koren/foto.jpg"), k.map { it.puvodni }.toSet())
+        // Obsazené jméno se při návratu nepřepíše
+        f.writeText("druhá"); Nas.nahrat(ctx, p(), listOf(f), koren); Nas.obnovitZKose(ctx, p(), k)
+        assertEquals(listOf("Sbírka [1]", "foto (1).jpg", "foto.jpg"), jmena().sorted())
+        assertEquals("druhá", Nas.stahnoutDocasne(ctx, p(), "$koren/foto.jpg").readText()); assertEquals("hvězda", Nas.stahnoutDocasne(ctx, p(), "$koren/Sbírka [1]/a*.txt").readText())
+        assertEquals(0, Nas.obsahKose(ctx, p()).size)
+        // Nahrazení: staré do koše; přeskočení: beze změny
+        f.writeText("třetí")
+        fun vloz(k: Kolize) { Schranka.nastav(listOf(Polozka.Lok(f)), false); assertTrue(kotlinx.coroutines.runBlocking { vlozitNaNas(ctx, p(), koren, k, jmena().toSet()) }) }
+        vloz(Kolize.PRESKOCIT); assertEquals("druhá", Nas.stahnoutDocasne(ctx, p(), "$koren/foto.jpg").readText())
+        vloz(Kolize.NAHRADIT); assertEquals("třetí", Nas.stahnoutDocasne(ctx, p(), "$koren/foto.jpg").readText()); assertEquals(1, Nas.obsahKose(ctx, p()).size)
+        // Systémové složky: nic se nestane a řekne se to
+        assertEquals(listOf("/etc/hostname"), Nas.doKose(ctx, p(), listOf("/etc/hostname")).second)
+        try { Nas.smazatZKose(ctx, p(), listOf(Nas.VKosi(koren, "foto.jpg", koren, true, 0))); throw AssertionError() } catch (e: IOException) {}
+        Nas.smazatZKose(ctx, p(), Nas.obsahKose(ctx, p())); assertEquals(0, Nas.obsahKose(ctx, p()).size)
+        Nas.mista(ctx, p()).forEach { println("MISTO $it") }
+        assertEquals("Disk 9f3a", Nas.nazev("dev-disk-by-uuid-1234-9f3a")); assertEquals("Filmy", Nas.nazev("dev-disk-by-label-Filmy")); assertEquals("dev-x", Nas.nazev("dev-x"))
+        Schranka.vycistit(); Nas.smazat(ctx, p(), listOf(koren to true))
+    }
+
     @Test fun zalohaNaNas() {
         val koren = Nas.spoj(pripoj(), "zaloha-" + System.nanoTime()) + "/Můj telefon/DCIM"
         val z = tmp.newFolder("DCIM"); File(z, "Camera/a*").mkdirs()

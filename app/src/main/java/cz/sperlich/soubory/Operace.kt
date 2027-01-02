@@ -107,6 +107,7 @@ object Schranka {
 
     /** Soubory přišly z jiné aplikace přes Sdílet a čekají na uložení. */
     val ukladam get() = polozky.any { it is Polozka.Uri }
+    val sloveso get() = if (ukladam) "Ukládáš" else if (vyjmout) "Přesouváš" else "Kopíruješ"
     val popis get() = if (polozky.size == 1) polozky[0].jmeno else polozek(polozky.size)
 }
 
@@ -410,13 +411,21 @@ suspend fun vlozitDo(ctx: Context, cil: File, kolize: Kolize = Kolize.OBA): Bool
 }
 
 /** Vloží obsah schránky do složky na NAS. */
-suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String): Boolean {
-    val pol = Schranka.polozky
+suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String, kolize: Kolize = Kolize.OBA, obsazeno: Set<String> = emptySet()): Boolean {
+    fun tady(x: Polozka) = x is Polozka.Vzd && x.pripojeniId == p.id && Nas.rodic(x.cesta) == cilCesta.trimEnd('/').ifEmpty { "/" }
+    val kolizni = Schranka.polozky.filter { it.jmeno in obsazeno && !tady(it) }
+    val pol = if (kolize == Kolize.PRESKOCIT) Schranka.polozky - kolizni.toSet() else Schranka.polozky
+    if (pol.isEmpty()) { Schranka.vycistit(); Oznameni.ukaz("Všechno už tu je, nic se nezměnilo"); return true }
     val presun = Schranka.vyjmout
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
     val cizi = pol.filterIsInstance<Polozka.Uri>()
     val ok = sPrubehem(ctx, if (presun) "Přesouvám na NAS…" else "Nahrávám na NAS…") {
+        // Nahrazované věci jdou napřed do koše na NAS. Když to nejde, nic se nepřepíše.
+        if (kolize == Kolize.NAHRADIT && kolizni.isNotEmpty()) {
+            val (_, neslo) = Nas.doKose(ctx, p, kolizni.map { Nas.spoj(cilCesta, it.jmeno) }.distinct())
+            if (neslo.isNotEmpty()) throw ChybaProCloveka("„${neslo[0].substringAfterLast('/')}“ nejde na NAS dát do koše, proto se nic nenahradilo")
+        }
         if (cizi.isNotEmpty()) {
             // Přes soukromou složku telefonu, ať se před nahráním ověří, že je soubor celý.
             val tmp = File(ctx.cacheDir, "nasdilene-${System.nanoTime()}").apply { mkdirs() }

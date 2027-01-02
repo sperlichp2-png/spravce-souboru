@@ -2,6 +2,11 @@
 
 package cz.sperlich.soubory.ui
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -80,11 +85,14 @@ fun MediaObr(o: Obr.Media) {
     val data = remember(vse) { if (o.slozka == null) vse else vse?.filter { it.soubor.parentFile == o.slozka } }
     val alba = o.slozka == null && Nastaveni.alba
     val vybrane = o.vybrane
+    val nabidka = remember { mutableStateOf(false) }
     BackHandler(vybrane.isNotEmpty()) { vybrane.clear() }
     fun prepni(f: File) { if (f in vybrane) vybrane.remove(f) else vybrane.add(f) }
 
     Scaffold(topBar = {
-        if (vybrane.isNotEmpty()) VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }) {}
+        if (vybrane.isNotEmpty()) VyberLista(vybrane.size, { vybrane.clear() }, { vybrane.clear(); data?.let { d -> vybrane.addAll(d.map { it.soubor }) } }, {
+            val z = data.orEmpty().map { it.soubor }.filter { it !in vybrane }; vybrane.clear(); vybrane.addAll(z)
+        }, data?.let { d -> popisVyberu(0, d.filter { it.soubor in vybrane }.sumOf { it.velikost }) })
         else Column {
             Lista(o.titulek, data?.let { polozek(it.size) }) {
                 o.slozka?.let { s ->
@@ -98,7 +106,7 @@ fun MediaObr(o: Obr.Media) {
             }
         }
     }, bottomBar = {
-        if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true)
+        if (vybrane.isNotEmpty()) AkceLista(vybrane.toList(), { vybrane.clear(); obnova++ }, prejmenovat = true, nabidka = nabidka)
     }) { pad ->
         val d = data
         when {
@@ -108,9 +116,10 @@ fun MediaObr(o: Obr.Media) {
             else -> {
                 val skupiny = remember(d) { d.groupBy { denKlic(it.pridano) } }
                 val vsechny = remember(d) { d.map { it.soubor } }
+                val podleCesty = remember(d) { vsechny.associateBy { it.absolutePath as Any } }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(100.dp),
-                    modifier = Modifier.padding(pad).fillMaxSize(),
+                    modifier = Modifier.padding(pad).fillMaxSize().vyberTahem(o.stav, remember(d) { vsechny.map { it.absolutePath } }, { podleCesty[it] }, vybrane, 2.dp) { nabidka.value = true },
                     state = o.stav,
                     contentPadding = PaddingValues(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -128,7 +137,7 @@ fun MediaObr(o: Obr.Media) {
                             MediaBunka(
                                 f = m.soubor, razitko = m.pridano + m.velikost,
                                 video = druhJmena(m.nazev) == Druh.VIDEO,
-                                vybrano = m.soubor in vybrane,
+                                vybrano = m.soubor in vybrane, rezim = vybrane.isNotEmpty(),
                                 klik = {
                                     if (vybrane.isNotEmpty()) prepni(m.soubor)
                                     else Nav.jdi(Obr.Prohlizec(vsechny, vsechny.indexOf(m.soubor)))
@@ -179,15 +188,18 @@ private fun nazevAlba(d: File) = when (d.name) {
 }
 
 @Composable
-fun MediaBunka(f: File, razitko: Long, video: Boolean, vybrano: Boolean, klik: () -> Unit, dlouze: () -> Unit) {
+fun MediaBunka(f: File, razitko: Long, video: Boolean, vybrano: Boolean, rezim: Boolean, klik: () -> Unit, dlouze: () -> Unit) {
     Box(
         Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(onClick = klik, onLongClick = dlouze)
+            .clickable(onClick = klik).semantics { selected = vybrano; onLongClick("Vybrat") { dlouze(); true } }
     ) {
         FotoNahled(f, razitko, f.name, Modifier.fillMaxSize())
         if (video) Icon(
             Icons.Filled.PlayCircle, null, tint = Color.White,
             modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).size(22.dp)
+        )
+        if (rezim && !vybrano) Icon(
+            Icons.Filled.RadioButtonUnchecked, null, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp)
         )
         if (vybrano) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
