@@ -84,7 +84,7 @@ private fun TlacitkoAkce(ikona: ImageVector, popis: String, modifier: Modifier, 
 
 /** Cesta po složkách; klepnutím se skočí o libovolný počet úrovní výš. */
 @Composable
-fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false) {
+fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false, konec: @Composable () -> Unit = {}) {
     val stav = rememberLazyListState()
     LaunchedEffect(casti.size) { if (casti.isNotEmpty()) stav.scrollToItem(casti.size - 1) }
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -111,6 +111,7 @@ fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false) {
             }
         }
     }
+    konec()
     }
 }
 
@@ -147,24 +148,43 @@ fun KolizeDialog(pocet: Int, nahradit: String, zrusit: () -> Unit, jdi: (Kolize)
     )
 }
 
-/** Vkládání do složky v telefonu; když tam stejné jméno už je, zeptá se. */
+/** Kam kopíruje druhý panel. */
+sealed interface Cil {
+    data class Lok(val dir: File) : Cil
+    data class Vzd(val p: Pripojeni, val dir: String) : Cil
+}
+
+fun cilPanelu(o: Obr): Cil? = when (o) { is Obr.Slozka -> Cil.Lok(o.dir); is Obr.Nas -> o.dir?.let { Cil.Vzd(o.p, it) }; else -> null }
+
+/**
+ * Vložení schránky do složky v telefonu nebo na NAS. Když tam stejné jméno už je, napřed se zeptá.
+ * [zahodit] = po zrušení dotazu schránku vyprázdnit, [zacatek] = zavolá se, jakmile se přenos rozběhne.
+ */
 @Composable
-fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
+fun rememberVlozit(cil: Cil, zahodit: Boolean = false, zacatek: () -> Unit = {}): () -> Unit {
     val ctx = LocalContext.current
     var kolize by remember { mutableIntStateOf(0) }
+    var jmena by remember { mutableStateOf(emptySet<String>()) }
     fun jdi(k: Kolize) {
+        val j = jmena
+        zacatek()
         AppScope.launch {
-            vlozitDo(ctx, cil, k)
-            if (vycistit) Schranka.vycistit()
+            when (cil) { is Cil.Lok -> vlozitDo(ctx, cil.dir, k); is Cil.Vzd -> vlozitNaNas(ctx, cil.p, cil.dir, k, j) }
             Zmeny.nahlas()
         }
     }
-    if (kolize > 0) KolizeDialog(kolize, "Nahradit (staré do koše)", { kolize = 0 }) { kolize = 0; jdi(it) }
+    if (kolize > 0) KolizeDialog(kolize, if (cil is Cil.Vzd) "Nahradit (staré do koše na NAS)" else "Nahradit (staré do koše)", { kolize = 0; if (zahodit) Schranka.vycistit() }) { kolize = 0; jdi(it) }
     return {
-        val pol = Schranka.polozky.filterIsInstance<Polozka.Lok>()
+        val pol = Schranka.polozky
         AppScope.launch {
             val n = withContext(Dispatchers.IO) {
-                pol.count { p -> File(cil, p.f.name).let { it.exists() && it.absolutePath != p.f.absolutePath } }
+                when (cil) {
+                    is Cil.Lok -> pol.filterIsInstance<Polozka.Lok>().count { p -> File(cil.dir, p.f.name).let { it.exists() && it.absolutePath != p.f.absolutePath } }
+                    is Cil.Vzd -> {
+                        jmena = runCatching { Nas.jmena(ctx, cil.p, cil.dir) }.getOrDefault(emptySet())
+                        pol.count { x -> x.jmeno in jmena && !(x is Polozka.Vzd && x.pripojeniId == cil.p.id && Nas.rodic(x.cesta) == cil.dir.trimEnd('/').ifEmpty { "/" }) }
+                    }
+                }
             }
             if (n > 0) kolize = n else jdi(Kolize.OBA)
         }
@@ -173,10 +193,10 @@ fun rememberVlozit(cil: File, vycistit: Boolean = false): () -> Unit {
 
 /** Akce pro soubory v telefonu. [druhy] = složka v druhém panelu, kam jde kopírovat rovnou, [nabidka] = po podržení jedné položky se ukáže nabídka. */
 @Composable
-fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: File? = null, nabidka: MutableState<Boolean>? = null) {
+fun AkceLista(vybrane: List<File>, hotovo: () -> Unit, prejmenovat: Boolean = false, druhy: Cil? = null, nabidka: MutableState<Boolean>? = null) {
     val ctx = LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
-    val vlozit = if (druhy != null) rememberVlozit(druhy, vycistit = true) else null
+    val vlozit = if (druhy != null) rememberVlozit(druhy, zahodit = true, zacatek = hotovo) else null
     val jeden = vybrane.singleOrNull()
     val dir = vybrane.firstOrNull()?.parentFile
     val vJedneSlozce = dir != null && vybrane.all { it.parentFile == dir }

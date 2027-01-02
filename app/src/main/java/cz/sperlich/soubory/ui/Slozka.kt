@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -97,7 +98,7 @@ private fun Hlidac(dir: File, zmena: () -> Unit) {
         }
         try {
             h.startWatching()
-            for (x in kanal) { delay(400); if (!Prubeh.aktivni) zmena() }
+            for (x in kanal) { delay(if (Prenosy.seznam.isEmpty()) 400 else 3000); if (!Prubeh.aktivni) zmena() }
         } finally {
             h.stopWatching()
         }
@@ -106,7 +107,8 @@ private fun Hlidac(dir: File, zmena: () -> Unit) {
 
 /** [druhy] = složka v druhém panelu (jen v režimu dvou panelů), [aktivni] = tenhle panel reaguje na tlačítko Zpět. */
 @Composable
-fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
+/** [druhy] = kam kopíruje druhý panel, [umisteni] = přepínač úložiště, když je obrazovka panelem. */
+fun SlozkaObr(o: Obr.Slozka, druhy: Cil? = null, aktivni: Boolean = true, umisteni: (@Composable () -> Unit)? = null) {
     val ctx = LocalContext.current
     var obnova by remember { mutableIntStateOf(0) }
     val skryte = Nastaveni.skryte
@@ -127,7 +129,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
     var menu by remember { mutableStateOf(false) }
     var pridat by remember { mutableStateOf(false) }
     val vybrane = o.vybrane
-    val vlozit = rememberVlozit(o.dir)
+    val vlozit = rememberVlozit(Cil.Lok(o.dir))
     Hlidac(o.dir) { obnova++ }
     ZapisCestu(o.dir.takeIf { it != o.koren }?.absolutePath)
 
@@ -167,7 +169,8 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
                     if (o.dir == o.koren) o.nazev else o.dir.name,
                     r?.second?.let { l -> polozek(l.size) }
                 ) {
-                    if (druhy == null) IconButton(onClick = { Nav.jdi(Obr.Hledani(o.dir, if (o.dir == o.koren) o.nazev else o.dir.name)) }) {
+                    umisteni?.invoke()
+                    if (umisteni == null) IconButton(onClick = { Nav.jdi(Obr.Hledani(o.dir, if (o.dir == o.koren) o.nazev else o.dir.name)) }) {
                         Icon(Icons.Filled.Search, "Hledat v této složce")
                     }
                     if (o.dir != o.koren) Hvezdicka(o.dir.absolutePath)
@@ -183,8 +186,8 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
                             PolozkyRazeni { menu = false }
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text("Oblíbené a poslední cesty") }, onClick = { menu = false; Menu.otevrit(1) })
-                            if (druhy == null) DropdownMenuItem(text = { Text("Dva panely") }, onClick = {
-                                menu = false; Nav.jdi(Obr.DvaPanely(Obr.Slozka(o.koren, o.nazev, o.dir), Obr.Slozka(o.koren, o.nazev)))
+                            if (umisteni == null) DropdownMenuItem(text = { Text("Dva panely") }, onClick = {
+                                menu = false; Nav.jdi(Obr.DvaPanely(Obr.Slozka(o.koren, o.nazev, o.dir), druhyPanel()))
                             })
                             DropdownMenuItem(text = { Text("Co tu zabírá místo") }, onClick = { menu = false; Nav.jdi(Obr.Rozbor(o.dir)) })
                         }
@@ -196,7 +199,7 @@ fun SlozkaObr(o: Obr.Slozka, druhy: File? = null, aktivni: Boolean = true) {
                 }, r?.second?.filter { it.f in vybrane }?.let { l -> popisVyberu(l.count { it.slozka }, l.sumOf { it.velikost }) })
                 if (vybrane.isEmpty() && o.dir != o.koren) {
                     val casti = generateSequence(o.dir) { if (it == o.koren) null else it.parentFile }.toList().asReversed()
-                    Drobky(casti.map { d -> (if (d == o.koren) o.nazev else d.name) to { jdi(d) } }, domu = druhy == null)
+                    Drobky(casti.map { d -> (if (d == o.koren) o.nazev else d.name) to { jdi(d) } }, domu = umisteni == null)
                 }
             }
         },
@@ -313,30 +316,66 @@ fun otevriSoubor(ctx: android.content.Context, f: File, vedle: List<File> = list
     }
 }
 
-/** Dva panely: na šířku vedle sebe, na výšku se mezi nimi přejíždí prstem. */
+/** Vedle telefonu dává největší smysl NAS; když žádný není, Stažené. */
+fun druhyPanel(): Obr = PripojeniUloziste.seznam.firstOrNull()?.let { Obr.Nas(it) } ?: Obr.Slozka(Uloziste.stazene(), "Stažené")
+
+/** Přepne panel na jiné úložiště. */
+@Composable
+private fun Umisteni(zmen: (Obr) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Storage, "Jiné úložiště v panelu") }
+        DropdownMenu(menu, { menu = false }) {
+            posledniData.svazky.forEach { s -> DropdownMenuItem({ Text(s.nazev) }, { menu = false; zmen(Obr.Slozka(s.cesta, s.nazev)) }) }
+            DropdownMenuItem({ Text("Stažené") }, { menu = false; zmen(Obr.Slozka(Uloziste.stazene(), "Stažené")) })
+            PripojeniUloziste.seznam.forEach { p -> DropdownMenuItem({ Text("NAS ${p.nazev}") }, { menu = false; zmen(Obr.Nas(p)) }) }
+        }
+    }
+}
+
+/** Dva panely, každý v telefonu nebo na NAS: na šířku vedle sebe, na výšku se mezi nimi přejíždí prstem. */
 @Composable
 fun DvaPanelyObr(o: Obr.DvaPanely) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (posledniData.svazky.isEmpty()) withContext(Dispatchers.IO) { Uloziste.svazky(ctx) }.let { if (it.isNotEmpty()) posledniData = posledniData.copy(svazky = it) }
+    }
+    fun nazev(p: Obr) = when (p) {
+        is Obr.Slozka -> if (p.dir == p.koren) p.nazev else p.dir.name
+        is Obr.Nas -> "NAS › " + (p.dir?.trimEnd('/')?.substringAfterLast('/')?.let { Nas.nazev(it) }?.ifEmpty { null } ?: p.p.nazev)
+        else -> ""
+    }
+    val panel: @Composable (Int, Boolean) -> Unit = { i, aktivni ->
+        val p = if (i == 0) o.levy else o.pravy
+        val druhy = cilPanelu(if (i == 0) o.pravy else o.levy)
+        val umisteni: @Composable () -> Unit = { Umisteni { if (i == 0) o.levy = it else o.pravy = it } }
+        key(p) {
+            when (p) {
+                is Obr.Slozka -> SlozkaObr(p, druhy, aktivni, umisteni)
+                is Obr.Nas -> NasObr(p, druhy, aktivni, umisteni)
+                else -> {}
+            }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= 600.dp) Row(Modifier.fillMaxSize()) {
-            listOf(o.levy, o.pravy).forEachIndexed { i, p ->
+            for (i in 0..1) {
                 if (i == 1) VerticalDivider()
                 Box(Modifier.weight(1f).pointerInput(i) {
                     awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); o.aktivni = i } }
-                }) { SlozkaObr(p, druhy = (if (i == 0) o.pravy else o.levy).dir, aktivni = o.aktivni == i) }
+                }) { panel(i, o.aktivni == i) }
             }
         } else {
             val scope = rememberCoroutineScope()
             val stav = rememberPagerState(o.aktivni) { 2 }
             LaunchedEffect(stav.currentPage) { o.aktivni = stav.currentPage }
             Column(Modifier.fillMaxSize()) {
-                HorizontalPager(stav, Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars), beyondViewportPageCount = 1) { i ->
-                    SlozkaObr(if (i == 0) o.levy else o.pravy, druhy = (if (i == 0) o.pravy else o.levy).dir, aktivni = stav.currentPage == i)
-                }
+                HorizontalPager(stav, Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars), beyondViewportPageCount = 1) { i -> panel(i, stav.currentPage == i) }
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                     TabRow(stav.currentPage, Modifier.navigationBarsPadding(), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         listOf(o.levy, o.pravy).forEachIndexed { i, p ->
                             Tab(stav.currentPage == i, { scope.launch { stav.animateScrollToPage(i) } }, text = {
-                                Text((if (i == 0) "Vlevo: " else "Vpravo: ") + if (p.dir == p.koren) p.nazev else p.dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text((if (i == 0) "Vlevo: " else "Vpravo: ") + nazev(p), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             })
                         }
                     }

@@ -15,6 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.launch
 
 /** Proti skutečnému OpenSSH serveru (na GitHubu ho připraví workflow). */
 @RunWith(RobolectricTestRunner::class)
@@ -52,6 +53,43 @@ class NasTest {
         assertEquals(listOf("Z chatu.pdf" to 5L), Nas.seznam(ctx, p(), koren).map { it.jmeno to it.velikost })
         assertTrue(Schranka.polozky.isEmpty()); assertTrue(ctx.cacheDir.list()!!.none { it.startsWith("nasdilene") })
         Nas.smazat(ctx, p(), listOf(koren to true))
+    }
+
+    @Test fun hledaniNahledyAPrenosy() {
+        val koren = Nas.spoj(pripoj(), "hled-" + System.nanoTime()); Nas.novaSlozka(ctx, p(), Nas.rodic(koren), koren.substringAfterLast('/'))
+        val z = tmp.newFolder("Filmy"); File(z, "a/b").mkdirs(); File(z, "a/b/Příběh hraček.mkv").writeText("x"); File(z, ".skryte").writeText("x")
+        val bmp = android.graphics.Bitmap.createBitmap(1200, 800, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        File(z, "foto.jpg").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        // Přenos běží přes vlastní spojení a schránka je hned volná
+        Schranka.nastav(listOf(Polozka.Lok(z)), false)
+        assertTrue(kotlinx.coroutines.runBlocking { vlozitNaNas(ctx, p(), koren) }); assertTrue(Schranka.polozky.isEmpty()); assertTrue(Prenosy.seznam.isEmpty())
+        val vse = ArrayList<VzdSoubor>(); Nas.projdi(ctx, p(), koren, false, { true }) { vse += it }
+        assertEquals(setOf("Filmy", "a", "b", "Příběh hraček.mkv", "foto.jpg"), vse.map { it.jmeno }.toSet())
+        val zadne = ArrayList<VzdSoubor>(); Nas.projdi(ctx, p(), koren, false, { false }) { zadne += it }; assertEquals(0, zadne.size)
+        val foto = vse.first { it.jmeno == "foto.jpg" }
+        assertTrue(Nas.nahled(ctx, p(), foto)!!.width in 300..512); assertEquals(null, Nas.nahled(ctx, p(), vse.first { it.slozka }))
+        val f = Nas.fotka(ctx, p(), foto); assertEquals("foto.jpg", f.name); assertEquals(foto.velikost, f.length())
+        // Podruhé z mezipaměti, i když na NAS už není
+        Nas.smazat(ctx, p(), listOf(foto.cesta to false)); assertTrue(Nas.nahled(ctx, p(), foto) != null); assertEquals(f, Nas.fotka(ctx, p(), foto))
+        Nas.zapomenNahledy(ctx); assertFalse(f.exists())
+        // Zrušený přenos po sobě nic nenechá a okno s průběhem ho neovlivní
+        val velky = tmp.newFile("velky.bin").apply { writeBytes(ByteArray(30_000_000)) }; Nas.nahrat(ctx, p(), listOf(velky), koren)
+        val cil = tmp.newFolder("cil"); Schranka.nastav(listOf(Polozka.Vzd("x", "$koren/velky.bin", false)), false)
+        PripojeniUloziste.proTest(listOf(p()))
+        assertFalse(kotlinx.coroutines.runBlocking {
+            val j = launch(kotlinx.coroutines.Dispatchers.Default) { while (true) { Prenosy.seznam.firstOrNull()?.let { if (it.podil > 0f) { it.zruseno = true; return@launch } }; kotlinx.coroutines.delay(1) } }
+            vlozitDo(ctx, cil).also { j.cancel() }
+        })
+        assertEquals(0, cil.list()!!.size); assertFalse(Prubeh.zruseno)
+        Schranka.nastav(listOf(Polozka.Vzd("x", "$koren/velky.bin", false)), true)
+        assertTrue(kotlinx.coroutines.runBlocking { vlozitDo(ctx, cil) }); assertEquals(30_000_000L, File(cil, "velky.bin").length()); assertFalse("velky.bin" in Nas.jmena(ctx, p(), koren))
+        Nas.smazat(ctx, p(), listOf(koren to true)); PripojeniUloziste.proTest(emptyList())
+    }
+
+    @Test fun rozpracovaneSeUklidi() {
+        val d = tmp.newFolder(); val t = Rozpracovane.nove(ctx, d).apply { writeText("půlka") }; File(d, "a.txt").writeText("jedna")
+        Rozpracovane.uklid(ctx); assertFalse(t.exists()); assertTrue(File(d, "a.txt").exists())
+        val u = Rozpracovane.nove(ctx, d).apply { writeText("dvě") }; assertEquals("a (1).txt", Rozpracovane.hotovo(ctx, u, File(d, "a.txt")).name); assertEquals("jedna", File(d, "a.txt").readText())
     }
 
     @Test fun kosNaNas() {

@@ -11,6 +11,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -133,8 +138,138 @@ private data class NasVysledek(val dir: String, val seznam: List<VzdSoubor>?, va
 
 private val pametNas = PametSeznamu<NasVysledek>(60)
 
+val pametNahledu = object : android.util.LruCache<String, android.graphics.Bitmap>(24 shl 20) {
+    override fun sizeOf(k: String, b: android.graphics.Bitmap) = b.byteCount
+}
+private val vyrobaNahledu = kotlinx.coroutines.sync.Semaphore(2)
+private fun klicNahledu(p: Pripojeni, s: VzdSoubor) = "${p.id}|${s.cesta}|${s.zmeneno}"
+fun nahledZPameti(p: Pripojeni, s: VzdSoubor) = pametNahledu.get(klicNahledu(p, s))
+
+/** Přes mobilní data se náhledy ani sousední fotky dopředu nestahují. */
+fun placenaSit(ctx: android.content.Context) = ctx.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+
 @Composable
-fun NasObr(o: Obr.Nas) {
+fun NahledNas(p: Pripojeni, s: VzdSoubor) {
+    val druh = if (s.slozka) Druh.SLOZKA else druhJmena(s.jmeno)
+    if (druh != Druh.OBRAZEK) { IkonaDruhu(druh, Modifier.fillMaxSize()); return }
+    val ctx = LocalContext.current
+    val k = klicNahledu(p, s)
+    val b by produceState(pametNahledu.get(k), k) {
+        if (value == null && !placenaSit(ctx)) {
+            // Co při rychlém posouvání odjede z obrazovky, se ve frontě zruší.
+            vyrobaNahledu.acquire()
+            try {
+                value = withContext(Dispatchers.IO) { runCatching { Nas.nahled(ctx, p, s) }.getOrNull() }?.also { pametNahledu.put(k, it) }
+            } finally {
+                vyrobaNahledu.release()
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))) {
+        IkonaDruhu(druh, Modifier.fillMaxSize())
+        b?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    }
+}
+
+/** Fotky a videa jdou listovat, ostatní se stáhne a otevře v příslušné aplikaci. */
+suspend fun otevriNas(ctx: android.content.Context, p: Pripojeni, s: VzdSoubor, vedle: List<VzdSoubor>) {
+    if (jeMedium(s.jmeno)) {
+        val m = vedle.filter { !it.slozka && jeMedium(it.jmeno) }.ifEmpty { listOf(s) }
+        Nav.jdi(Obr.NasFotky(p, m, m.indexOf(s).coerceAtLeast(0)))
+    } else sPrubehem(ctx, "Stahuji ${s.jmeno}…") { Nas.stahnoutDocasne(ctx, p, s.cesta) }?.let { otevrit(ctx, it) }
+}
+
+fun stahniZNas(ctx: android.content.Context, p: Pripojeni, sez: List<VzdSoubor>) {
+    val co = if (sez.size == 1) sez[0].jmeno else polozek(sez.size)
+    AppScope.launch {
+        val cil = File(Uloziste.stazene(), "NAS")
+        val nove = Prenosy.proved(ctx, "Stahuji $co") {
+            cil.mkdirs()
+            Nas.stahnout(ctx, p, sez.map { it.cesta to it.slozka }, cil).also { Soubory.ohlasit(ctx, it) }
+        }
+        Zmeny.nahlas()
+        if (nove != null) Prenosy.oznam(ctx, "Staženo: $co je ve Stažené › NAS", "Otevřít") { Nav.jdi(Obr.Slozka(Uloziste.stazene(), "Stažené", cil)) }
+    }
+}
+
+/**
+ * Akce s vybranými položkami na NAS, stejné v seznamu i ve výsledcích hledání.
+ * Musí být v obrazovce pořád: dialogy patří i k výběru, který už se zrušil.
+ */
+@Composable
+fun AkceNas(
+    p: Pripojeni, vybrane: androidx.compose.runtime.snapshots.SnapshotStateList<VzdSoubor>, nabidka: MutableState<Boolean>, druhy: Cil? = null,
+    ukazat: ((VzdSoubor) -> Unit)? = null, obnov: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var natrvalo by remember { mutableStateOf<List<VzdSoubor>>(emptyList()) }
+    var prejmenovat by remember { mutableStateOf<VzdSoubor?>(null) }
+    val zmeneno = { Zmeny.nahlasNas(); obnov() }
+    val vlozit = if (druhy != null) rememberVlozit(druhy, zahodit = true, zacatek = { vybrane.clear() }) else null
+
+    fun smazat() {
+        val sez = vybrane.toList()
+        vybrane.clear()
+        AppScope.launch {
+            val v = sPrubehem(ctx, "Přesouvám do koše na NAS…") { Nas.doKose(ctx, p, sez.map { it.cesta }) }
+            zmeneno()
+            if (v == null) return@launch
+            val (vKosi, neslo) = v
+            if (vKosi.isNotEmpty()) Oznameni.ukaz(if (vKosi.size == 1) "„${vKosi[0].jmeno}“ je v koši na NAS" else "Do koše na NAS: ${polozek(vKosi.size)}", "Vrátit") {
+                AppScope.launch { sPrubehem(ctx, "Vracím…") { Nas.obnovitZKose(ctx, p, vKosi) }; zmeneno() }
+            }
+            if (neslo.isNotEmpty()) natrvalo = sez.filter { it.cesta in neslo }
+        }
+    }
+    fun doSchranky(presun: Boolean) {
+        Schranka.nastav(vybrane.map { Polozka.Vzd(p.id, it.cesta, it.slozka) }, presun)
+        if (vlozit != null) vlozit() else vybrane.clear()
+    }
+    val jeden = vybrane.singleOrNull()
+    val hlavni = listOf(
+        Akce(Icons.Filled.Download, "Stáhnout") { stahniZNas(ctx, p, vybrane.toList()); vybrane.clear() },
+        Akce(Icons.Filled.ContentCopy, "Kopírovat") { doSchranky(false) },
+        Akce(Icons.Filled.ContentCut, "Přesunout") { doSchranky(true) },
+        Akce(Icons.Filled.Delete, "Smazat") { smazat() },
+    )
+    val dalsi = buildList {
+        if (ukazat != null && jeden != null) add(Akce(Icons.Filled.FolderOpen, "Ukázat ve složce") { vybrane.clear(); ukazat(jeden) })
+        add(Akce(Icons.Filled.Download, "Stáhnout do vybrané složky") {
+            Schranka.nastav(vybrane.map { Polozka.Vzd(p.id, it.cesta, it.slozka) }, false); vybrane.clear(); Nav.vyberMista()
+        })
+        if (jeden != null) add(Akce(Icons.Filled.DriveFileRenameOutline, "Přejmenovat") { prejmenovat = jeden })
+        if (jeden != null && jeden.slozka) {
+            val c = Cesta.nas(p.id, jeden.cesta)
+            add(Akce(Icons.Filled.Star, if (c in Nastaveni.oblibene) "Odebrat z oblíbených" else "Přidat do oblíbených") { Nastaveni.prepniOblibene(c); vybrane.clear() })
+            add(Akce(Icons.Filled.EnhancedEncryption, "Zamknout složku") { val m = Misto.Vzd(p, jeden.cesta); vybrane.clear(); Nav.jdi(Obr.Zamek(m)) })
+        }
+    }
+    if (vybrane.isNotEmpty()) SpodniAkce(hlavni) { zavri ->
+        dalsi.forEach { x -> DropdownMenuItem(text = { Text(x.popis) }, leadingIcon = { Icon(x.ikona, null) }, onClick = { zavri(); x.klik() }) }
+    }
+    if (nabidka.value) { if (jeden != null) NabidkaDialog(jeden.jmeno, hlavni + dalsi) { nabidka.value = false } else nabidka.value = false }
+    prejmenovat?.let { s ->
+        TextDialog("Přejmenovat", s.jmeno, ok = { jmeno ->
+            prejmenovat = null; vybrane.clear()
+            scope.launch { sPrubehem(ctx, "Přejmenovávám…") { Nas.prejmenovat(ctx, p, s.cesta, jmeno) }; zmeneno() }
+        }, zrusit = { prejmenovat = null })
+    }
+    if (natrvalo.isNotEmpty()) Potvrzeni(
+        "Do koše to nejde. Smazat natrvalo?",
+        "Na tomhle místě NAS nedovolí založit koš. Nenávratně se smaže: " + natrvalo.take(5).joinToString(", ") { it.jmeno } + (if (natrvalo.size > 5) " a další, celkem ${natrvalo.size}" else ""),
+        "Smazat natrvalo",
+        ok = {
+            val sez = natrvalo
+            natrvalo = emptyList()
+            scope.launch { sPrubehem(ctx, "Mažu na NAS…") { Nas.smazat(ctx, p, sez.map { it.cesta to it.slozka }) }; zmeneno() }
+        },
+        zrusit = { natrvalo = emptyList() }
+    )
+}
+
+@Composable
+fun NasObr(o: Obr.Nas, druhy: Cil? = null, aktivni: Boolean = true, umisteni: (@Composable () -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var obnova by remember { mutableIntStateOf(0) }
@@ -169,7 +304,7 @@ fun NasObr(o: Obr.Nas) {
         }
     }
     var nacitam by remember { mutableStateOf(false) }
-    val nacteno by produceState<NasVysledek?>(null, o.dir, obnova, skryte, Nastaveni.razeni) {
+    val nacteno by produceState<NasVysledek?>(null, o.dir, obnova, Zmeny.nas, skryte, Nastaveni.razeni) {
         val d = o.dir ?: return@produceState
         val klic = "${o.p.id}|$d|$skryte|${Nastaveni.razeni}"
         // Už jednou otevřená složka se ukáže hned a mezitím se obnoví.
@@ -206,7 +341,8 @@ fun NasObr(o: Obr.Nas) {
         val d = o.dir ?: return@LaunchedEffect
         if (vysledek?.seznam?.any { it.slozka && it.cesta == Nas.spoj(d, Zamek.SLOZKA) } != true) return@LaunchedEffect
         val z = o.historie.zpet()
-        if (z == null) Nav.zpet() else o.dir = z
+        // V panelu se nesmí zavřít celé dva panely, jen vyjít ze zamčené složky.
+        if (z != null) o.dir = z else if (umisteni != null) o.dir = Nas.rodic(d) else Nav.zpet()
         Nav.jdi(Obr.Zamek(Misto.Vzd(o.p, d)))
     }
     // Po obnovení zůstane vybrané jen to, co ve složce pořád je.
@@ -215,69 +351,19 @@ fun NasObr(o: Obr.Nas) {
         if (vybrane.isNotEmpty()) { val c = vybrane.mapTo(HashSet()) { it.cesta }; vybrane.clear(); vybrane.addAll(l.filter { it.cesta in c }) }
     }
     var dialog by remember { mutableStateOf<String?>(null) }
-    var natrvalo by remember { mutableStateOf<List<VzdSoubor>>(emptyList()) }
     val nabidka = remember { mutableStateOf(false) }
     val misto by produceState<Pair<Long, Long>?>(null, o.dir) {
         val d = o.dir
         if (d != null) value = withContext(Dispatchers.IO) { runCatching { Nas.misto(ctx, o.p, d) }.getOrNull() }
     }
     fun prepni(v: VzdSoubor) { if (v in vybrane) vybrane.remove(v) else vybrane.add(v) }
-    val hotovo: () -> Unit = { vybrane.clear(); obnova++ }
     val nazevSlozky = o.dir?.let { if (it == "/") o.p.nazev else Nas.nazev(it.trimEnd('/').substringAfterLast('/')) } ?: o.p.nazev
 
-    BackHandler(vybrane.isNotEmpty() || !o.historie.prazdna) {
+    BackHandler(aktivni && (vybrane.isNotEmpty() || !o.historie.prazdna)) {
         if (vybrane.isNotEmpty()) vybrane.clear() else o.historie.zpet()?.let { o.dir = it }
     }
 
-    fun smazat() {
-        val sez = vybrane.toList()
-        vybrane.clear()
-        AppScope.launch {
-            val v = sPrubehem(ctx, "Přesouvám do koše na NAS…") { Nas.doKose(ctx, o.p, sez.map { it.cesta }) }
-            obnova++
-            if (v == null) return@launch
-            val (vKosi, neslo) = v
-            if (vKosi.isNotEmpty()) Oznameni.ukaz(if (vKosi.size == 1) "„${vKosi[0].jmeno}“ je v koši na NAS" else "Do koše na NAS: ${polozek(vKosi.size)}", "Vrátit") {
-                AppScope.launch { sPrubehem(ctx, "Vracím…") { Nas.obnovitZKose(ctx, o.p, vKosi) }; obnova++ }
-            }
-            if (neslo.isNotEmpty()) { natrvalo = sez.filter { it.cesta in neslo }; dialog = "natrvalo" }
-        }
-    }
-    fun doSchranky(presun: Boolean) { Schranka.nastav(vybrane.map { Polozka.Vzd(o.p.id, it.cesta, it.slozka) }, presun); hotovo() }
-    val jeden = vybrane.singleOrNull()
-    val hlavni = listOf(
-        Akce(Icons.Filled.Download, "Stáhnout") {
-            val sez = vybrane.toList()
-            vybrane.clear()
-            AppScope.launch {
-                val cil = File(Uloziste.stazene(), "NAS").apply { mkdirs() }
-                val nove = sPrubehem(ctx, "Stahuji…") {
-                    Nas.stahnout(ctx, o.p, sez.map { it.cesta to it.slozka }, cil).also { Soubory.ohlasit(ctx, it) }
-                }
-                Zmeny.nahlas()
-                if (nove != null) Oznameni.ukaz("Staženo do Stažené › NAS", "Otevřít") { Nav.jdi(Obr.Slozka(Uloziste.stazene(), "Stažené", cil)) }
-            }
-        },
-        Akce(Icons.Filled.ContentCopy, "Kopírovat") { doSchranky(false) },
-        Akce(Icons.Filled.ContentCut, "Přesunout") { doSchranky(true) },
-        Akce(Icons.Filled.Delete, "Smazat") { smazat() },
-    )
-    val dalsi = buildList {
-        add(Akce(Icons.Filled.FolderOpen, "Stáhnout do vybrané složky") { doSchranky(false); Nav.vyberMista() })
-        if (jeden != null) add(Akce(Icons.Filled.DriveFileRenameOutline, "Přejmenovat") { dialog = "prejmenovat" })
-        if (jeden != null && jeden.slozka) {
-            val c = Cesta.nas(o.p.id, jeden.cesta)
-            add(Akce(Icons.Filled.Star, if (c in Nastaveni.oblibene) "Odebrat z oblíbených" else "Přidat do oblíbených") { Nastaveni.prepniOblibene(c); vybrane.clear() })
-            add(Akce(Icons.Filled.EnhancedEncryption, "Zamknout složku") { val m = Misto.Vzd(o.p, jeden.cesta); vybrane.clear(); Nav.jdi(Obr.Zamek(m)) })
-        }
-    }
-    var kolize by remember { mutableIntStateOf(0) }
-    fun vloz(k: Kolize) {
-        val d = o.dir ?: return
-        val jmena = vysledek?.seznam.orEmpty().mapTo(HashSet()) { it.jmeno }
-        AppScope.launch { vlozitNaNas(ctx, o.p, d, k, jmena); Zmeny.nahlas(); obnova++ }
-    }
-    if (kolize > 0) KolizeDialog(kolize, "Nahradit (staré do koše na NAS)", { kolize = 0 }) { kolize = 0; vloz(it) }
+    val vlozit = rememberVlozit(Cil.Vzd(o.p, o.dir ?: "/"))
 
     Scaffold(
         topBar = {
@@ -287,9 +373,10 @@ fun NasObr(o: Obr.Nas) {
                     nazevSlozky,
                     if (o.dir == null) "Připojuji…" else listOfNotNull("NAS", l?.let { polozek(it.size) }, misto?.let { "volných ${velikost(it.first)}" }).joinToString(" • ")
                 ) {
-                    o.dir?.takeIf { it != "/" }?.let { Hvezdicka(Cesta.nas(o.p.id, it)) }
+                    umisteni?.invoke()
+                    if (umisteni == null) IconButton(enabled = o.dir != null, onClick = { o.dir?.let { Nav.jdi(Obr.HledaniNas(o.p, it, nazevSlozky)) } }) { Icon(Icons.Filled.Search, "Hledat na NAS v této složce") }
                     MistaNas(o) { jdi(it) }
-                    NabidkaNas(o, { obnova++ }) { dialog = "nova" }
+                    NabidkaNas(o, umisteni != null, { obnova++ }) { dialog = "nova" }
                 } else VyberLista(
                     vybrane.size, { vybrane.clear() }, { vybrane.clear(); l?.let { vybrane.addAll(it) } },
                     { val z = l.orEmpty().filter { it !in vybrane }; vybrane.clear(); vybrane.addAll(z) },
@@ -299,21 +386,15 @@ fun NasObr(o: Obr.Nas) {
                 val d = o.dir
                 if (vybrane.isEmpty() && d != null) {
                     val casti = d.split('/').filter { it.isNotEmpty() }
-                    Drobky(listOf(o.p.nazev to { jdi("/") }) + casti.indices.map { i -> Nas.nazev(casti[i]) to { jdi("/" + casti.take(i + 1).joinToString("/")) } }, domu = true)
+                    Drobky(listOf(o.p.nazev to { jdi("/") }) + casti.indices.map { i -> Nas.nazev(casti[i]) to { jdi("/" + casti.take(i + 1).joinToString("/")) } }, domu = umisteni == null) { if (d != "/") Hvezdicka(Cesta.nas(o.p.id, d)) }
                 }
                 if (nacitam && vysledek != null) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
         },
         bottomBar = {
-            if (vybrane.isNotEmpty()) {
-                SpodniAkce(hlavni) { zavri ->
-                    dalsi.forEach { x -> DropdownMenuItem(text = { Text(x.popis) }, leadingIcon = { Icon(x.ikona, null) }, onClick = { zavri(); x.klik() }) }
-                }
-                if (nabidka.value) { if (jeden != null) NabidkaDialog(jeden.jmeno, hlavni + dalsi) { nabidka.value = false } else nabidka.value = false }
-            } else SchrankaLista(if (o.dir == "/") o.p.nazev else "$nazevSlozky (NAS)", vysledek?.seznam != null && chybaDomov == null, { dialog = "nova" }) {
-                val jmena = vysledek?.seznam.orEmpty().mapTo(HashSet()) { it.jmeno }
-                val n = Schranka.polozky.count { x -> x.jmeno in jmena && !(x is Polozka.Vzd && x.pripojeniId == o.p.id && Nas.rodic(x.cesta) == o.dir) }
-                if (n > 0) kolize = n else vloz(Kolize.OBA)
+            Column {
+                AkceNas(o.p, vybrane, nabidka, druhy) { obnova++ }
+                if (vybrane.isEmpty()) SchrankaLista(if (o.dir == "/") o.p.nazev else "$nazevSlozky (NAS)", vysledek?.seznam != null && chybaDomov == null, { dialog = "nova" }, vlozit)
             }
         }
     ) { pad ->
@@ -331,7 +412,6 @@ fun NasObr(o: Obr.Nas) {
                     state = o.stav
                 ) {
                     items(l, key = { it.cesta }) { s ->
-                        val druh = if (s.slozka) Druh.SLOZKA else druhJmena(s.jmeno)
                         val hezky = Nas.nazev(s.jmeno)
                         RadekSouboru(
                             nazev = hezky,
@@ -341,16 +421,11 @@ fun NasObr(o: Obr.Nas) {
                                 when {
                                     vybrane.isNotEmpty() -> prepni(s)
                                     s.slozka -> jdi(s.cesta)
-                                    else -> scope.launch {
-                                        val f = sPrubehem(ctx, "Stahuji ${s.jmeno}…") { Nas.stahnoutDocasne(ctx, o.p, s.cesta) }
-                                        if (f != null) {
-                                            if (jeMedium(f.name)) Nav.jdi(Obr.Prohlizec(listOf(f), 0)) else otevrit(ctx, f)
-                                        }
-                                    }
+                                    else -> scope.launch { otevriNas(ctx, o.p, s, l) }
                                 }
                             },
                             dlouze = { prepni(s) }, rezim = vybrane.isNotEmpty(), tahem = true
-                        ) { IkonaDruhu(druh, Modifier.fillMaxSize()) }
+                        ) { NahledNas(o.p, s) }
                     }
                 }
             }
@@ -368,26 +443,6 @@ fun NasObr(o: Obr.Nas) {
             }
         }, zrusit = { dialog = null })
 
-        "prejmenovat" -> {
-            val s = vybrane.firstOrNull()
-            if (s == null) dialog = null
-            else TextDialog("Přejmenovat", s.jmeno, ok = { jmeno ->
-                dialog = null
-                scope.launch { sPrubehem(ctx, "Přejmenovávám…") { Nas.prejmenovat(ctx, o.p, s.cesta, jmeno) }; hotovo() }
-            }, zrusit = { dialog = null })
-        }
-
-        "natrvalo" -> Potvrzeni(
-            "Do koše to nejde. Smazat natrvalo?",
-            "Na tomhle místě NAS nedovolí založit koš. Nenávratně se smaže: " + natrvalo.take(5).joinToString(", ") { it.jmeno } + (if (natrvalo.size > 5) " a další, celkem ${natrvalo.size}" else ""),
-            "Smazat natrvalo",
-            ok = {
-                dialog = null
-                val sez = natrvalo
-                scope.launch { sPrubehem(ctx, "Mažu na NAS…") { Nas.smazat(ctx, o.p, sez.map { it.cesta to it.slozka }) }; hotovo() }
-            },
-            zrusit = { dialog = null }
-        )
     }
 }
 
@@ -414,7 +469,7 @@ private fun MistaNas(o: Obr.Nas, jdi: (String) -> Unit) {
 }
 
 @Composable
-private fun NabidkaNas(o: Obr.Nas, obnovit: () -> Unit, novaSlozka: () -> Unit) {
+private fun NabidkaNas(o: Obr.Nas, vPanelu: Boolean, obnovit: () -> Unit, novaSlozka: () -> Unit) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -422,6 +477,10 @@ private fun NabidkaNas(o: Obr.Nas, obnovit: () -> Unit, novaSlozka: () -> Unit) 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Nová složka") }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) }, onClick = { menu = false; novaSlozka() })
             DropdownMenuItem(text = { Text("Obnovit") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; obnovit() })
+            if (!vPanelu) DropdownMenuItem(text = { Text("Dva panely") }, leadingIcon = { Icon(Icons.Filled.VerticalSplit, null) }, onClick = {
+                menu = false
+                Nav.jdi(Obr.DvaPanely(Obr.Slozka(android.os.Environment.getExternalStorageDirectory(), "Hlavní úložiště"), Obr.Nas(o.p).also { it.dir = o.dir }).also { it.aktivni = 1 })
+            })
             DropdownMenuItem(text = { Text("Koš na NAS") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; Nav.jdi(Obr.KosNas(o.p)) })
             val d = o.dir
             if (d != null && d != o.domov) DropdownMenuItem(text = { Text("Otevírat NAS v téhle složce") }, leadingIcon = { Icon(Icons.Filled.Home, null) }, onClick = {

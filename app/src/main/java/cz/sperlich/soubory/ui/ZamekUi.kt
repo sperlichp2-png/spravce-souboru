@@ -184,6 +184,7 @@ fun ZamekObr(o: Obr.Zamek) {
                     val v = sPrubehem(ctx, "Připravuji zámek… (i několik minut)") {
                         Zamek.zaloz(s.sklad, kod, Zamky.stranka(ctx)).also {
                             Zamky.ulozKopiiKlice(ctx, o.misto, it.first)
+                            if (o.misto is cz.sperlich.soubory.Misto.Vzd) { cz.sperlich.soubory.Nas.zapomenNahledy(ctx); pametNahledu.evictAll() }
                             (o.misto as? cz.sperlich.soubory.Misto.Lok)?.let { m -> cz.sperlich.soubory.Nahledy.zapomen(m.f) }
                         }
                     }

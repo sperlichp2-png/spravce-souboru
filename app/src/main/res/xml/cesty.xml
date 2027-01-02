@@ -3,6 +3,7 @@
 <paths>
     <root-path name="uloziste" path="storage/" />
     <cache-path name="aktualizace" path="aktualizace/" />
+    <cache-path name="nas-foto" path="nas-foto/" />
     <cache-path name="nas" path="nas/" />
     <cache-path name="trezor" path="trezor/" />
     <cache-path name="zamek" path="zamek/" />

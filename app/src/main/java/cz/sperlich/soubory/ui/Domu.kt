@@ -151,8 +151,8 @@ fun DomuObsah(d: DomuData) {
                     RadekMista(Icons.Filled.PieChart, MaterialTheme.colorScheme.secondary, "Uvolnit místo", "Největší složky, velké soubory, duplicity") {
                         Nav.jdi(Obr.Rozbor(hlavni.cesta))
                     }
-                    RadekMista(Icons.Filled.VerticalSplit, MaterialTheme.colorScheme.secondary, "Dva panely", "Kopírování z jedné složky do druhé") {
-                        Nav.jdi(Obr.DvaPanely(Obr.Slozka(hlavni.cesta, hlavni.nazev), Obr.Slozka(hlavni.cesta, hlavni.nazev, Uloziste.stazene())))
+                    RadekMista(Icons.Filled.VerticalSplit, MaterialTheme.colorScheme.secondary, "Dva panely", if (PripojeniUloziste.seznam.isEmpty()) "Kopírování z jedné složky do druhé" else "Telefon a NAS vedle sebe") {
+                        Nav.jdi(Obr.DvaPanely(Obr.Slozka(hlavni.cesta, hlavni.nazev), druhyPanel()))
                     }
                 }
             }

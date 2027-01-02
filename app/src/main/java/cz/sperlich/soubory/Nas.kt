@@ -108,6 +108,9 @@ object PripojeniUloziste {
     }
 
     fun najdi(id: String) = seznam.firstOrNull { it.id == id }
+
+    /** Bez ukládání; Android Keystore v testech není. */
+    @androidx.annotation.VisibleForTesting internal fun proTest(l: List<Pripojeni>) { seznam = l }
 }
 
 /** První připojení: klíč serveru ještě neznáme a uživatel ho musí potvrdit. */
@@ -164,8 +167,16 @@ object Nas {
         knownHosts(ctx).delete()
     }
 
+    // Přenos na pozadí a náhledy mají vlastní spojení, aby procházení složek nečekalo, až doběhnou.
+    private const val PRENOS = "#prenos"
+    private const val FOTO = "#foto"
+    private val navic = ThreadLocal<String?>()
+    private fun klic(p: Pripojeni) = p.id + if (Prubeh.vlakno.get() != null) PRENOS else navic.get().orEmpty()
+    private fun <T> foto(blok: () -> T): T { navic.set(FOTO); try { return blok() } finally { navic.remove() } }
+    fun odpojitPrenosy() = kanaly.keys.toList().filter { it.endsWith(PRENOS) }.forEach { odpojit(it) }
+
     private fun kanal(ctx: Context, p: Pripojeni): ChannelSftp {
-        kanaly[p.id]?.let { x ->
+        kanaly[klic(p)]?.let { x ->
             val ted = android.os.SystemClock.elapsedRealtime()
             // Po delší pauze (zhasnutý displej, jiná Wi-Fi) může být spojení mrtvé, i když se tváří živě.
             val zije = runCatching {
@@ -173,9 +184,9 @@ object Nas {
             }.getOrDefault(false)
             if (zije) return x.ch
         }
-        odpojit(p.id)
+        odpojit(klic(p))
         if (p.heslo.isEmpty()) throw IOException("Uložené heslo k NAS nejde přečíst. Otevři „Spravovat připojení“, tužku u NAS a zadej heslo znovu.")
-        return noveSpojeni(ctx, p).also { kanaly[p.id] = Spojeni(it, android.os.SystemClock.elapsedRealtime()) }
+        return noveSpojeni(ctx, p).also { kanaly[klic(p)] = Spojeni(it, android.os.SystemClock.elapsedRealtime()) }
     }
 
     /** Samostatné spojení, o které se stará volající. */
@@ -221,7 +232,8 @@ object Nas {
         kanaly.remove(id)?.let { x -> Thread { zavrit(x.ch) }.start() }
     }
 
-    fun odpojitVse() = kanaly.keys.toList().forEach { odpojit(it) }
+    /** Běžící přenos na pozadí se neruší. */
+    fun odpojitVse() = kanaly.keys.toList().filter { !it.endsWith(PRENOS) }.forEach { odpojit(it) }
 
     /** Odpověď serveru „tohle nejde“ spojení nepoškodí. Po jakékoli jiné chybě se už použít nesmí: odpovědi by se míchaly. */
     private fun spojeniVPoradku(e: Exception) = when (e) {
@@ -230,18 +242,18 @@ object Nas {
     }
 
     /** opakovat = operace jen čte, takže ji po výpadku jde bez rizika spustit znovu. */
-    private fun <T> s(ctx: Context, p: Pripojeni, opakovat: Boolean = false, blok: (ChannelSftp) -> T): T = synchronized(zamky.getOrPut(p.id) { Any() }) {
+    private fun <T> s(ctx: Context, p: Pripojeni, opakovat: Boolean = false, blok: (ChannelSftp) -> T): T = synchronized(zamky.getOrPut(klic(p)) { Any() }) {
         val ch = kanal(ctx, p)
         try {
-            blok(ch).also { kanaly[p.id]?.naposledy = android.os.SystemClock.elapsedRealtime() }
+            blok(ch).also { kanaly[klic(p)]?.naposledy = android.os.SystemClock.elapsedRealtime() }
         } catch (e: Zruseno) {
-            odpojit(p.id)
+            odpojit(klic(p))
             throw e
         } catch (e: NeznamyServer) {
             throw e
         } catch (e: Exception) {
             if (spojeniVPoradku(e)) throw e
-            odpojit(p.id)
+            odpojit(klic(p))
             // Knihovna zrušení uživatelem zabalí do vlastní chyby.
             generateSequence<Throwable>(e) { it.cause }.take(10).firstOrNull { it is Zruseno }?.let { throw it }
             if (!opakovat) throw e
@@ -306,12 +318,14 @@ object Nas {
         val vysledky = ArrayList<File>()
         for ((c, dir) in zdroje) {
             val l = Soubory.volneJmeno(cil, Zamky.bezpecneJmeno(c.trimEnd('/').substringAfterLast('/')))
+            val tmp = Rozpracovane.nove(ctx, cil)
             try {
-                stahniStrom(ch, c, dir, l) { hotovo += it; Prubeh.krok(hotovo, celkem) }
+                Prubeh.text = "Stahuji ${l.name}"
+                stahniStrom(ch, c, dir, tmp) { hotovo += it; Prubeh.krok(hotovo, celkem) }
+                vysledky += Rozpracovane.hotovo(ctx, tmp, l)
             } catch (e: Exception) {
-                l.deleteRecursively(); throw e
+                Rozpracovane.zahod(ctx, tmp); throw e
             }
-            vysledky += l
         }
         vysledky
     }
@@ -329,7 +343,7 @@ object Nas {
             java.io.FileOutputStream(l).use { out -> ch.get(u(c), out, Monitor(pricti)); out.fd.sync() }
             if (Prubeh.zruseno) throw Zruseno()
             // Po přesunu se zdroj na NAS maže, kopie proto musí být celá.
-            if (l.length() != delka) throw IOException("${l.name} se nestáhl celý")
+            if (l.length() != delka) throw IOException("${c.substringAfterLast('/')} se nestáhl celý")
             l.setLastModified(at.mTime * 1000L)
         }
     }
@@ -372,7 +386,13 @@ object Nas {
     fun nahrat(ctx: Context, p: Pripojeni, soubory: List<File>, cilCesta: String) = s(ctx, p) { ch ->
         val celkem = soubory.sumOf { Soubory.velikostStromu(it) }.coerceAtLeast(1)
         var hotovo = 0L
+        // Zbytky po přenosu, který kdysi přerušil výpadek.
+        runCatching {
+            val den = System.currentTimeMillis() / 1000 - 86_400
+            polozky(ch, cilCesta).filter { it.filename.startsWith(".nahravam-") && it.attrs.isReg && it.attrs.mTime < den }.forEach { ch.rm(u(spoj(cilCesta, it.filename))) }
+        }
         for (f in soubory) {
+            Prubeh.text = "Nahrávám na NAS: ${f.name}"
             nahrajStrom(ch, f, volneVzd(ch, cilCesta, f.name)) { hotovo += it; Prubeh.krok(hotovo, celkem) }
         }
     }
@@ -444,6 +464,121 @@ object Nas {
     fun nazev(jmeno: String): String = Regex("^dev-disk-by-(uuid|label|id)-(.+)$").find(jmeno)?.let { m ->
         if (m.groupValues[1] == "label") m.groupValues[2] else "Disk ${m.groupValues[2].takeLast(4)}"
     } ?: jmeno
+
+    fun jmena(ctx: Context, p: Pripojeni, dir: String): Set<String> = s(ctx, p, opakovat = true) { ch -> polozky(ch, dir).mapTo(HashSet()) { it.filename } }
+
+    // ---------- hledání ----------
+
+    private val SYSTEMOVE = setOf("/proc", "/sys", "/dev", "/run")
+
+    /** Projde strom po úrovních, takže blízké věci najde první. [davka] dostává položky průběžně z jiného vlákna. */
+    fun projdi(ctx: Context, p: Pripojeni, koren: String, skryte: Boolean, bezi: () -> Boolean, davka: (List<VzdSoubor>) -> Unit) {
+        val ch = noveSpojeni(ctx, p)
+        try {
+            val fronta = ArrayDeque(listOf(koren))
+            var d = ArrayList<VzdSoubor>()
+            var naposledy = System.nanoTime()
+            while (fronta.isNotEmpty() && bezi()) {
+                val dir = fronta.removeFirst()
+                val l = try {
+                    polozky(ch, dir)
+                } catch (e: com.jcraft.jsch.SftpException) {
+                    // Bez práva ke čtení: přeskočit, ostatní složky prohledat.
+                    if (!spojeniVPoradku(e)) throw e
+                    if (dir == koren) throw e
+                    continue
+                }
+                for (e in l) {
+                    if (!skryte && e.filename.startsWith(".")) continue
+                    val c = spoj(dir, e.filename)
+                    d += VzdSoubor(e.filename, c, e.attrs.isDir, e.attrs.size, e.attrs.mTime * 1000L)
+                    if (e.attrs.isDir && !e.attrs.isLink && c !in SYSTEMOVE) fronta += c
+                }
+                if (d.isNotEmpty() && (d.size > 3000 || System.nanoTime() - naposledy > 500_000_000L)) { davka(d); d = ArrayList(); naposledy = System.nanoTime() }
+            }
+            if (d.isNotEmpty()) davka(d)
+        } finally {
+            zavrit(ch)
+        }
+    }
+
+    // ---------- fotky a náhledy ----------
+
+    private fun otisk(p: Pripojeni, v: VzdSoubor) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("${p.host}|${p.port}|${v.cesta}|${v.zmeneno}|${v.velikost}".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+
+    private fun orez(dir: File, nejvic: Long, krome: File) {
+        val l = dir.listFiles().orEmpty().sortedBy { it.lastModified() }
+        var celkem = l.sumOf { it.length() }
+        for (f in l) { if (celkem <= nejvic) break; if (f != krome) { celkem -= f.length(); f.delete() } }
+    }
+
+    /** Celá fotka do soukromé mezipaměti; podruhé už se nestahuje. */
+    fun fotka(ctx: Context, p: Pripojeni, v: VzdSoubor): File {
+        val dir = File(ctx.cacheDir, "nas-foto").apply { mkdirs() }
+        // Každý soubor ve vlastní složce, ať se při sdílení pošle pod svým jménem.
+        val f = File(File(dir, otisk(p, v)), Zamky.bezpecneJmeno(v.jmeno))
+        return foto {
+            s(ctx, p, opakovat = true) { ch ->
+                if (f.length() != v.velikost || v.velikost == 0L) {
+                    f.parentFile!!.mkdirs()
+                    val t = File(f.parentFile, ".cast")
+                    try {
+                        t.outputStream().use { ch.get(u(v.cesta), it) }
+                        if (t.length() != ch.stat(u(v.cesta)).size) throw IOException("${v.jmeno} se nestáhl celý")
+                        if (!t.renameTo(f)) throw IOException("${v.jmeno} nejde uložit do mezipaměti")
+                    } finally {
+                        t.delete()
+                    }
+                }
+            }
+            f.parentFile!!.setLastModified(System.currentTimeMillis())
+            val l = dir.listFiles().orEmpty().sortedBy { it.lastModified() }
+            fun vel(d: File) = d.listFiles().orEmpty().sumOf { it.length() }
+            var celkem = l.sumOf { vel(it) }
+            for (x in l) { if (celkem <= 200_000_000L) break; if (x != f.parentFile) { celkem -= vel(x); x.deleteRecursively() } }
+            f
+        }
+    }
+
+    /** null = náhled nejde udělat bez stahování velkého souboru. */
+    fun nahled(ctx: Context, p: Pripojeni, v: VzdSoubor): android.graphics.Bitmap? {
+        if (v.slozka || druhJmena(v.jmeno) != Druh.OBRAZEK || v.velikost <= 0) return null
+        val dir = File(ctx.cacheDir, "nas-nahledy").apply { mkdirs() }
+        val f = File(dir, otisk(p, v))
+        if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it }
+        val b = (if (pripona(v.jmeno) in setOf("jpg", "jpeg")) vlozeny(ctx, p, v) else null)
+            ?: (if (v.velikost <= 6_000_000) Nahledy.zeSouboru(fotka(ctx, p, v)) else null) ?: return null
+        runCatching { f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }; orez(dir, 60_000_000, f) }
+        return b
+    }
+
+    /** Foťáky ukládají malý náhled hned na začátek souboru, stačí stáhnout kousek místo celé fotky. */
+    private fun vlozeny(ctx: Context, p: Pripojeni, v: VzdSoubor): android.graphics.Bitmap? {
+        val zacatek = foto {
+            s(ctx, p, opakovat = true) { ch ->
+                ch.get(u(v.cesta)).use { i ->
+                    val buf = ByteArray(minOf(131_072L, v.velikost).toInt())
+                    var n = 0
+                    while (n < buf.size) { val r = i.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+                    buf.copyOf(n)
+                }
+            }
+        }
+        return runCatching {
+            val e = android.media.ExifInterface(zacatek.inputStream())
+            val b = e.thumbnailBitmap ?: return null
+            if (maxOf(b.width, b.height) < 120) return null
+            val st = when (e.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) { 3, 4 -> 180f; 5, 6 -> 90f; 7, 8 -> 270f; else -> 0f }
+            if (st == 0f) b else android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(st) }, true)
+        }.getOrNull()
+    }
+
+    /** Po zamčení složky na NAS nesmí v telefonu zbýt náhledy z ní. */
+    fun zapomenNahledy(ctx: Context) {
+        File(ctx.cacheDir, "nas-foto").deleteRecursively()
+        File(ctx.cacheDir, "nas-nahledy").deleteRecursively()
+    }
 
     // ---------- koš na NAS ----------
     // <složka>/.Kos_Spravce/<čas>-<pořadí>/{.puvod, <jméno>}; vždy na stejném disku, takže se jen přejmenuje.

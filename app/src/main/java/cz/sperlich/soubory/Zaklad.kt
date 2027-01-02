@@ -28,9 +28,14 @@ import java.util.Date
 import java.util.Locale
 
 class App : Application(), ImageLoaderFactory {
+    companion object { @Volatile var ja: App? = null }
+
     override fun onCreate() {
         super.onCreate()
+        ja = this
         Nastaveni.init(this)
+        // Seznam se přečte hned, než by začal nový přenos.
+        getSharedPreferences("rozpracovane", MODE_PRIVATE).getStringSet("l", emptySet()).orEmpty().toSet().let { l -> if (l.isNotEmpty()) Thread { runCatching { Rozpracovane.uklid(this, l) } }.start() }
         Nahledy.init(this)
         Thread { runCatching { Nahledy.uklid() } }.apply { priority = Thread.MIN_PRIORITY }.start()
         PripojeniUloziste.nacti(this)
@@ -54,6 +59,10 @@ enum class Vzhled(val popis: String) { SYSTEM("Podle telefonu"), SVETLY("Světl�
 
 /** Změna souborů, po které se mají obrazovky načíst znovu. */
 object Zmeny {
+    /** Mění se po každé úpravě na NAS, ať ji ukážou i ostatní otevřené obrazovky. */
+    var nas by mutableIntStateOf(0)
+        private set
+    fun nahlasNas() { nas++ }
     var verze by mutableIntStateOf(0)
         private set
     fun nahlas() { verze++ }

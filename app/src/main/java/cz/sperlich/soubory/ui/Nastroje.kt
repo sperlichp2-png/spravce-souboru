@@ -467,7 +467,7 @@ private fun AktualizaceKarta() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Je tu nová verze ${n.cislo}", style = MaterialTheme.typography.titleMedium)
             if (n.novinky.isNotEmpty()) Text(n.novinky, style = MaterialTheme.typography.bodyMedium)
-            Button(enabled = !Prubeh.aktivni, modifier = Modifier.fillMaxWidth(), onClick = {
+            Button(enabled = !Prubeh.aktivni && Prenosy.seznam.isEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
                 // Instalace aplikaci ukončí, proto se nespouští během kopírování (tlačítko je pak vypnuté).
                 AppScope.launch {
                     val f = soubor?.takeIf { it.exists() } ?: sPrubehem(ctx, "Stahuji verzi ${n.cislo}") { Aktualizace.stahni(ctx, n) } ?: return@launch

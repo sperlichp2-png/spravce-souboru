@@ -79,7 +79,10 @@ import cz.sperlich.soubory.ui.SlozkaObr
 import cz.sperlich.soubory.ui.TrezorFotoObr
 import cz.sperlich.soubory.ui.TrezorObr
 import cz.sperlich.soubory.ui.CekaNaVlozeni
+import cz.sperlich.soubory.ui.HledaniNasObr
 import cz.sperlich.soubory.ui.KosNasObr
+import cz.sperlich.soubory.ui.NasFotkyObr
+import cz.sperlich.soubory.ui.PrenosyPruh
 import cz.sperlich.soubory.ui.UlozitObr
 import cz.sperlich.soubory.ui.ZalohaUpravaObr
 import cz.sperlich.soubory.ui.ZalohyObr
@@ -117,7 +120,27 @@ sealed class Obr {
         val stav = LazyListState()
     }
 
-    class DvaPanely(val levy: Slozka, val pravy: Slozka) : Obr() { var aktivni by mutableIntStateOf(0) }
+    /** Každý panel je [Slozka] nebo [Nas]. */
+    class DvaPanely(levy: Obr, pravy: Obr) : Obr() {
+        var levy by mutableStateOf(levy)
+        var pravy by mutableStateOf(pravy)
+        var aktivni by mutableIntStateOf(0)
+    }
+
+    class HledaniNas(val p: Pripojeni, val koren: String, val nazev: String) : Obr() {
+        var text by mutableStateOf("")
+        var filtr by mutableStateOf(FiltrHledani.VSE)
+        var velke by mutableStateOf(false)
+        var nove by mutableStateOf(false)
+        /** Vše nalezené při jediném průchodu; další hledání už jen filtruje. Jen z hlavního vlákna. */
+        val vse = ArrayList<Pair<String, VzdSoubor>>()
+        var pocet by mutableIntStateOf(0)
+        var cele by mutableStateOf(false)
+        val vybrane = mutableStateListOf<VzdSoubor>()
+        val stav = LazyListState()
+    }
+
+    class NasFotky(val p: Pripojeni, val soubory: List<VzdSoubor>, val start: Int) : Obr()
 
     class Hledani(val koren: File, val nazev: String) : Obr() {
         var text by mutableStateOf("")
@@ -266,6 +289,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         casovac.removeCallbacks(zamkniPoCase)
+        Prenosy.viditelna = true
         pristup = Environment.isExternalStorageManager()
         Zmeny.nahlas()
         // Vracíme se z jiné aplikace, kde byl otevřený soubor z trezoru.
@@ -278,6 +302,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        Prenosy.viditelna = false
         if (isChangingConfigurations) return
         if (Trezor.nezamykat) {
             Trezor.nezamykat = false
@@ -296,7 +321,8 @@ class MainActivity : ComponentActivity() {
 internal fun Hlavni() {
     val o = Nav.zasobnik.last()
     // Odemčený obsah a kódy se nemají objevit na snímku obrazovky ani v přehledu aplikací.
-    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor || o is Obr.NasSeznam || o is Obr.Nas || o is Obr.KosNas
+    val tajne = Trezor.odemceno || Zamky.otevreny != null || o is Obr.Zamek || o is Obr.Trezor || o is Obr.NasSeznam || o is Obr.Nas || o is Obr.KosNas || o is Obr.HledaniNas || o is Obr.NasFotky ||
+        (o is Obr.DvaPanely && (o.levy is Obr.Nas || o.pravy is Obr.Nas))
     val okno = (LocalContext.current as? android.app.Activity)?.window
     LaunchedEffect(tajne) {
         val f = android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -308,16 +334,19 @@ internal fun Hlavni() {
     // Po uložení nebo zrušení už výběr místa nemá smysl, Zpět ho přeskočí.
     LaunchedEffect(Schranka.polozky.isEmpty()) { if (Schranka.polozky.isEmpty() && Nav.zasobnik.size > 1) Nav.zasobnik.removeAll { it is Obr.Ulozit } }
     // Složky mají vlastní lištu s tlačítkem Vložit, jinde se aspoň připomene, že něco čeká.
-    val ceka = Schranka.polozky.isNotEmpty() && o !is Obr.Slozka && o !is Obr.Nas && o !is Obr.DvaPanely && o !is Obr.Prohlizec && o !is Obr.TrezorFoto && o !is Obr.Editor
+    val ceka = Schranka.polozky.isNotEmpty() && o !is Obr.Slozka && o !is Obr.Nas && o !is Obr.DvaPanely && o !is Obr.Prohlizec && o !is Obr.NasFotky && o !is Obr.TrezorFoto && o !is Obr.Editor
+    val prenosy = Prenosy.seznam.isNotEmpty()
+    OznameniPrenosu(prenosy)
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).then(if (ceka) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+        Box(Modifier.weight(1f).then(if (ceka || prenosy) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
             BocniMenu(o) {
                 AnimatedContent(o, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "obrazovka") { cil ->
                     ObsahObrazovky(cil)
                 }
             }
         }
-        if (ceka) CekaNaVlozeni()
+        if (ceka) Box(if (prenosy) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier) { CekaNaVlozeni() }
+        if (prenosy) PrenosyPruh()
     }
     PrubehDialog()
     val zpravy = remember { SnackbarHostState() }
@@ -359,7 +388,24 @@ private fun ObsahObrazovky(o: Obr) {
             is Obr.Nas -> NasObr(o)
             is Obr.Zamek -> ZamekObr(o)
             is Obr.Prohlizec -> ProhlizecObr(o)
+            is Obr.NasFotky -> NasFotkyObr(o)
+            is Obr.HledaniNas -> HledaniNasObr(o)
             is Obr.TrezorFoto -> TrezorFotoObr(o)
+    }
+}
+
+/** Před prvním přenosem jednou požádá o oznámení, v nich je průběh vidět i mimo aplikaci. */
+@Composable
+private fun OznameniPrenosu(bezi: Boolean) {
+    if (Build.VERSION.SDK_INT < 33) return
+    val ctx = LocalContext.current
+    val zadost = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(bezi) {
+        val p = ctx.getSharedPreferences("prenosy", android.content.Context.MODE_PRIVATE)
+        if (bezi && !p.getBoolean("zadano", false)) {
+            p.edit().putBoolean("zadano", true).apply()
+            if (ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) runCatching { zadost.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        }
     }
 }
 

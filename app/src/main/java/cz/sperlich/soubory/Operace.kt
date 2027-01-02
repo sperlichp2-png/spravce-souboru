@@ -21,16 +21,28 @@ class ChybaProCloveka(text: String) : IOException(text)
 
 class Zruseno : Exception("Zrušeno")
 
-/** Globální ukazatel průběhu dlouhých operací (kopírování, šifrování, přenos z NAS). */
+/** Ukazatel průběhu dlouhých operací. Přenos na pozadí má vlastní, pozná se podle vlákna, ve kterém běží. */
 object Prubeh {
+    val vlakno = ThreadLocal<Prenos?>()
     var aktivni by mutableStateOf(false)
-    var text by mutableStateOf("")
-    var podil by mutableFloatStateOf(-1f)
-    @Volatile var zruseno = false
+    private var textOkna by mutableStateOf("")
+    private var podilOkna by mutableFloatStateOf(-1f)
+    @Volatile private var zrusenoOkno = false
+
+    var text: String
+        get() = vlakno.get()?.text ?: textOkna
+        set(v) { vlakno.get()?.let { it.text = v } ?: run { textOkna = v } }
+    var podil: Float
+        get() = vlakno.get()?.podil ?: podilOkna
+        set(v) { vlakno.get()?.let { it.podil = v } ?: run { podilOkna = v } }
+    var zruseno: Boolean
+        get() = vlakno.get()?.zruseno ?: zrusenoOkno
+        set(v) { vlakno.get()?.let { it.zruseno = v } ?: run { zrusenoOkno = v } }
 
     fun krok(hotovo: Long, celkem: Long) {
         if (zruseno) throw Zruseno()
         podil = if (celkem > 0) (hotovo.toFloat() / celkem).coerceIn(0f, 1f) else -1f
+        if (vlakno.get() != null) App.ja?.let { Prenosy.pokrok(it) }
     }
 }
 
@@ -108,7 +120,8 @@ object Schranka {
     /** Soubory přišly z jiné aplikace přes Sdílet a čekají na uložení. */
     val ukladam get() = polozky.any { it is Polozka.Uri }
     val sloveso get() = if (ukladam) "Ukládáš" else if (vyjmout) "Přesouváš" else "Kopíruješ"
-    val popis get() = if (polozky.size == 1) polozky[0].jmeno else polozek(polozky.size)
+    val popis get() = popis(polozky)
+    fun popis(l: List<Polozka>) = if (l.size == 1) l[0].jmeno else polozek(l.size)
 }
 
 object Soubory {
@@ -157,10 +170,13 @@ object Soubory {
                 zmenene += z; zmenene += c
                 continue
             }
+            val tmp = Rozpracovane.nove(ctx, cil)
             try {
-                kopirujStrom(z, c, overit = presun) { n -> hotovo += n; Prubeh.krok(hotovo, celkem) }
+                Prubeh.text = (if (presun) "Přesouvám " else "Kopíruji ") + z.name
+                kopirujStrom(z, tmp, overit = presun) { n -> hotovo += n; Prubeh.krok(hotovo, celkem) }
+                c = Rozpracovane.hotovo(ctx, tmp, c)
             } catch (e: Exception) {
-                c.deleteRecursively()
+                Rozpracovane.zahod(ctx, tmp)
                 throw e
             }
             if (presun) {
@@ -203,10 +219,11 @@ object Soubory {
         var hotovo = 0L
         val nove = ArrayList<File>()
         for (p in sez) {
-            val c = volneJmeno(cil, bezpecneSdileneJmeno(p.jmeno))
+            var c = volneJmeno(cil, bezpecneSdileneJmeno(p.jmeno))
+            val tmp = Rozpracovane.nove(ctx, cil)
             try {
                 (ctx.contentResolver.openInputStream(p.uri) ?: throw IOException("${p.jmeno} už nejde otevřít, sdílej ho znovu")).use { i ->
-                    java.io.FileOutputStream(c).use { o ->
+                    java.io.FileOutputStream(tmp).use { o ->
                         val buf = ByteArray(128 * 1024)
                         while (true) {
                             val n = i.read(buf)
@@ -218,8 +235,9 @@ object Soubory {
                         o.fd.sync()
                     }
                 }
+                c = Rozpracovane.hotovo(ctx, tmp, c)
             } catch (e: Exception) {
-                c.delete()
+                Rozpracovane.zahod(ctx, tmp)
                 throw e
             }
             nove += c
@@ -393,22 +411,27 @@ suspend fun vlozitDo(ctx: Context, cil: File, kolize: Kolize = Kolize.OBA): Bool
     val presun = Schranka.vyjmout
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
-    val ok = sPrubehem(ctx, if (presun) "Přesouvám…" else "Kopíruji…") {
+    // Od téhle chvíle to dělá přenos na pozadí, schránka je volná pro další práci.
+    Schranka.vycistit()
+    val co = Schranka.popis(pol)
+    val ok = Prenosy.proved(ctx, (if (presun) "Přesouvám " else "Kopíruji ") + co) {
         if (lok.isNotEmpty()) Soubory.kopirovat(ctx, lok, cil, presun, kolize)
         pol.filterIsInstance<Polozka.Uri>().takeIf { it.isNotEmpty() }?.let { Soubory.ulozSdilene(ctx, it, cil) }
         vzd.groupBy { it.pripojeniId }.forEach { (id, seznam) ->
             val p = PripojeniUloziste.najdi(id) ?: throw IOException("Připojení k NAS už neexistuje")
-            Prubeh.text = "Stahuji z NAS…"
             val nove = Nas.stahnout(ctx, p, seznam.map { it.cesta to it.slozka }, cil)
             Soubory.ohlasit(ctx, nove)
             if (presun) Nas.smazat(ctx, p, seznam.map { it.cesta to it.slozka })
         }
         true
     }
-    if (ok == true && (presun || pol.any { it is Polozka.Uri })) Schranka.vycistit()
-    if (ok == true && pol.any { it is Polozka.Uri }) Oznameni.ukaz("Uloženo do složky „${cil.name.ifEmpty { cil.path }}“")
+    if (vzd.isNotEmpty() && presun) Zmeny.nahlasNas()
+    if (ok == true) Prenosy.oznam(ctx, "Hotovo: $co je ve složce „${cil.name.ifEmpty { cil.path }}“") else vratSdilene(pol)
     return ok == true
 }
+
+/** Soubor z jiné aplikace by se po chybě musel sdílet znovu, proto zůstane připravený. */
+private fun vratSdilene(pol: List<Polozka>) { if (pol.any { it is Polozka.Uri } && Schranka.polozky.isEmpty()) Schranka.nastav(pol, false) }
 
 /** Vloží obsah schránky do složky na NAS. */
 suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String, kolize: Kolize = Kolize.OBA, obsazeno: Set<String> = emptySet()): Boolean {
@@ -420,7 +443,9 @@ suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String, kolize: Ko
     val lok = pol.filterIsInstance<Polozka.Lok>().map { it.f }
     val vzd = pol.filterIsInstance<Polozka.Vzd>()
     val cizi = pol.filterIsInstance<Polozka.Uri>()
-    val ok = sPrubehem(ctx, if (presun) "Přesouvám na NAS…" else "Nahrávám na NAS…") {
+    Schranka.vycistit()
+    val co = Schranka.popis(pol)
+    val ok = Prenosy.proved(ctx, (if (presun) "Přesouvám na NAS: " else "Kopíruji na NAS: ") + co) {
         // Nahrazované věci jdou napřed do koše na NAS. Když to nejde, nic se nepřepíše.
         if (kolize == Kolize.NAHRADIT && kolizni.isNotEmpty()) {
             val (_, neslo) = Nas.doKose(ctx, p, kolizni.map { Nas.spoj(cilCesta, it.jmeno) }.distinct())
@@ -449,7 +474,7 @@ suspend fun vlozitNaNas(ctx: Context, p: Pripojeni, cilCesta: String, kolize: Ko
         }
         true
     }
-    if (ok == true && (presun || cizi.isNotEmpty())) Schranka.vycistit()
-    if (ok == true && cizi.isNotEmpty()) Oznameni.ukaz("Uloženo na NAS do složky „${cilCesta.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }}“")
+    Zmeny.nahlasNas()
+    if (ok == true) Prenosy.oznam(ctx, "Hotovo: $co je na NAS ve složce „${Nas.nazev(cilCesta.trimEnd('/').substringAfterLast('/')).ifEmpty { "/" }}“") else vratSdilene(pol)
     return ok == true
 }

@@ -1,3 +1,10 @@
+## Panely s NAS, hledání, fotky a přenosy na pozadí
+- Dva panely umí telefon a NAS vedle sebe, každý panel jde přepnout na jiné úložiště
+- Hledání na NAS podle názvu, druhu, velikosti a stáří
+- Fotky na NAS mají náhledy a jde jimi listovat
+- Kopírování běží na pozadí i se zhasnutým displejem, průběh je dole a v oznámení
+- Rozpracovaná kopie je skrytá, dokud není celá
+
 ## Navigace, NAS a hromadný výběr
 - NAS: nahoře je celá cesta od kořene, tlačítko na skok mezi disky a volba, ve které složce se má NAS otevírat
 - Zpět i šipka vlevo nahoře vedou vždy tam, odkud jsi přišel; domeček v cestě skočí na úvod

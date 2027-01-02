@@ -2,6 +2,7 @@
 
 package cz.sperlich.soubory.ui
 
+import cz.sperlich.soubory.Prenosy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Flip
@@ -307,6 +308,26 @@ fun PrubehDialog() {
         confirmButton = {},
         dismissButton = { TextButton(onClick = { Prubeh.zruseno = true }) { Text("Zrušit") } }
     )
+}
+
+/** Běžící přenos dole na obrazovce. Nic neblokuje, aplikace jde dál používat. */
+@Composable
+fun PrenosyPruh() {
+    val l = Prenosy.seznam
+    val t = l.firstOrNull { !it.ceka } ?: l.firstOrNull() ?: return
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            if (t.podil < 0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { t.podil }, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Text(if (t.zruseno) "Ruším…" else t.text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val popis = listOfNotNull(if (t.podil >= 0f) "${(t.podil * 100).toInt()} %" else null, if (l.size > 1) "ve frontě ${l.size - 1}" else null).joinToString(" • ")
+                    if (popis.isNotEmpty()) Text(popis, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { t.zruseno = true }, enabled = !t.zruseno) { Text("Zrušit") }
+            }
+        }
+    }
 }
 
 /** Spodní lišta, když něco čeká na uložení nebo vložení. Říká co, kam a jde z ní založit složku i změnit místo. */

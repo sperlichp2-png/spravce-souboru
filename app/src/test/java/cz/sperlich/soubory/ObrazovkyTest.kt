@@ -187,6 +187,29 @@ class ObrazovkyTest {
         Nastaveni.prepniOblibene(File(d, "Dokumenty"))
     }
 
+    @Test fun nasPanelyHledaniFotky() {
+        val heslo = System.getenv("NAS_TEST_HESLO").orEmpty(); org.junit.Assume.assumeTrue(heslo.isNotEmpty())
+        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, "")
+        val dom = try { Nas.domov(c.activity, p) } catch (e: NeznamyServer) { Nas.potvrdit("ui", e.otisk); Nas.domov(c.activity, p) }
+        val j = "pan-" + System.nanoTime(); Nas.novaSlozka(c.activity, p, dom, j); Nas.nahrat(c.activity, p, listOf(File(d, "Foto 2.jpg"), File(d, "Foto 10.jpg"), File(d, "Dovolená 2026")), "$dom/$j")
+        PripojeniUloziste.proTest(listOf(p)); cz.sperlich.soubory.ui.posledniData = domu()
+        val o = Obr.DvaPanely(Obr.Slozka(d, "Hlavní úložiště"), Obr.Nas(p).also { it.dir = "$dom/$j" }); ukaz(o); cekej("Vpravo: NAS › $j"); snimek("29-panel-nas")
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Vybrat další položky"); c.onNodeWithText("Vybrat další položky").performClick(); c.waitForIdle()
+        c.onNodeWithText("Kopírovat").performClick(); pockej { "Poznámky.txt" in Nas.jmena(c.activity, p, "$dom/$j") }; pockej { Prenosy.seznam.isEmpty() }
+        // Druhý panel se sám obnoví
+        pockej { c.onAllNodesWithText("Poznámky.txt").fetchSemanticsNodes().size == 2 }
+        // Průběh přenosu
+        val t = Prenos("Kopíruji na NAS: Film.mkv").apply { podil = .43f; ceka = false }; c.runOnUiThread { Prenosy.seznam.add(t) }; cekej("43 %"); snimek("30-prenos"); c.runOnUiThread { Prenosy.seznam.clear() }
+        // Hledání bez diakritiky
+        val h = Obr.HledaniNas(p, "$dom/$j", j); c.runOnUiThread { Nav.domu(); Nav.jdi(h) }; cekej("Piš část názvu")
+        c.onNode(hasSetTextAction()).performTextInput("dovolena"); cekej("Nalezeno: 1"); pockej { h.cele }; snimek("31-hledani-nas")
+        // Listování fotkami
+        c.runOnUiThread { Nav.domu(); Nav.jdi(Obr.Nas(p).also { it.dir = "$dom/$j" }) }; cekej("Foto 2.jpg")
+        c.onNodeWithText("Foto 2.jpg").performClick(); cekej("1 / 2"); pockej { c.onAllNodes(androidx.compose.ui.test.hasContentDescription("Sdílet")).fetchSemanticsNodes().isNotEmpty() }
+        c.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width * .9f, height / 2f)); moveTo(androidx.compose.ui.geometry.Offset(width * .1f, height / 2f)); up() }; cekej("2 / 2")
+        Nas.smazat(c.activity, p, listOf("$dom/$j" to true)); PripojeniUloziste.proTest(emptyList())
+    }
+
     private fun zpet() { c.runOnUiThread { c.activity.onBackPressedDispatcher.onBackPressed() }; c.waitForIdle() }
 
     @Test fun navigaceZpet() {
@@ -238,7 +261,8 @@ class ObrazovkyTest {
         // Ukládání: je vidět kam, dá se založit složka
         c.runOnUiThread { Schranka.nastav(listOf(Polozka.Lok(File(d, "Poznámky.txt"))), false) }; cekej("Do složky: $j (NAS)"); snimek("28-nas-vkladani")
         c.onNodeWithText("Filmy").performClick(); cekej("Do složky: Filmy (NAS)"); cekej("Prázdná složka")
-        c.onNodeWithText("Vložit sem").performClick(); cekej("Poznámky.txt"); pockej { Nas.seznam(c.activity, p, "$dom/$j/Filmy").size == 1 }
+        c.onNodeWithText("Vložit sem").performClick(); pockej { Nas.seznam(c.activity, p, "$dom/$j/Filmy").size == 1 }; pockej { Prenosy.seznam.isEmpty() }
+        c.runOnUiThread { Schranka.nastav(listOf(Polozka.Lok(File(d, "Poznámky.txt"))), false) }; cekej("Jiné místo")
         c.onNodeWithText("Jiné místo").performClick(); cekej("Kam kopírovat?"); c.onNodeWithText("Zrušit").performClick(); pockej { Nav.zasobnik.last() === o }
         // Mazání jde do koše na NAS
         pockej { c.onAllNodesWithText("Poznámky.txt").fetchSemanticsNodes().size == 1 }
@@ -297,6 +321,10 @@ class ObrazovkyTest {
     @Test fun dvaPanelyNaVysku() {
         ukaz(Obr.DvaPanely(Obr.Slozka(d, "Hlavní úložiště"), Obr.Slozka(d, "Hlavní úložiště", File(d, "Hudba"))))
         cekej("Vpravo: Hudba"); snimek("13-panely-na-vysku")
+        // Kopie rovnou do druhého panelu, bez schránky
+        c.onNodeWithText("Poznámky.txt").performTouchInput { longClick() }; cekej("Vybrat další položky"); c.onNodeWithText("Vybrat další položky").performClick(); c.waitForIdle()
+        c.onNodeWithText("Kopírovat").performClick(); pockej { File(d, "Hudba/Poznámky.txt").exists() }; assertTrue(Schranka.polozky.isEmpty())
+        pockej { Prenosy.seznam.isEmpty() }
     }
 
     @Test fun nastaveni() {

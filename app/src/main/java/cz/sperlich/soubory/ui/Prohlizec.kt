@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -149,6 +150,51 @@ fun ProhlizecObr(o: Obr.Prohlizec) {
             if (!f.path.startsWith(ctx.cacheDir.path)) IconButton(onClick = { Nav.zpet(); doKose(ctx, listOf(f)) }) {
                 Icon(Icons.Filled.Delete, "Smazat", tint = Color.White)
             }
+        }
+    }
+}
+
+/** Fotky na NAS: stahují se po jedné, sousední dopředu. Než dorazí celá, je vidět náhled. */
+@Composable
+fun NasFotkyObr(o: Obr.NasFotky) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    if (o.soubory.isEmpty()) { LaunchedEffect(Unit) { Nav.zpet() }; return }
+    val stav = rememberPagerState(initialPage = o.start.coerceIn(0, o.soubory.size - 1)) { o.soubory.size }
+    val hotove = remember { androidx.compose.runtime.mutableStateMapOf<String, java.io.File>() }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = stav, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = remember { if (placenaSit(ctx)) 0 else 1 }, key = { o.soubory[it].cesta }
+        ) { i ->
+            val s = o.soubory[i]
+            if (druhJmena(s.jmeno) == Druh.VIDEO) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                IconButton(onClick = {
+                    scope.launch { sPrubehem(ctx, "Stahuji ${s.jmeno}…") { cz.sperlich.soubory.Nas.stahnoutDocasne(ctx, o.p, s.cesta) }?.let { otevrit(ctx, it) } }
+                }, modifier = Modifier.size(96.dp)) { Icon(Icons.Filled.PlayCircle, "Stáhnout a přehrát", tint = Color.White, modifier = Modifier.size(88.dp)) }
+            } else {
+                var pokus by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                val chyba by produceState<String?>(null, pokus) {
+                    value = null
+                    if (hotove[s.cesta] == null) value = withContext(Dispatchers.IO) { runCatching { cz.sperlich.soubory.Nas.fotka(ctx, o.p, s) } }
+                        .fold({ hotove[s.cesta] = it; null }, { cz.sperlich.soubory.chybaText(it) })
+                }
+                val f = hotove[s.cesta]
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (f == null) nahledZPameti(o.p, s)?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                    if (f != null) Zoom { AsyncImage(model = f, contentDescription = s.jmeno, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                    else if (chyba == null) CircularProgressIndicator(color = Color.White)
+                    else Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+                        Text(chyba!!, color = Color.White)
+                        androidx.compose.material3.Button(onClick = { pokus++ }) { Text("Zkusit znovu") }
+                    }
+                }
+            }
+        }
+        val s = o.soubory[stav.currentPage.coerceIn(0, o.soubory.size - 1)]
+        val f = hotove[s.cesta]
+        HorniPruh(s.jmeno, "${stav.currentPage + 1} / ${o.soubory.size} • ${velikost(s.velikost)} • ${datumText(s.zmeneno)}") {
+            if (f != null) IconButton(onClick = { sdilet(ctx, listOf(f)) }) { Icon(Icons.Filled.Share, "Sdílet", tint = Color.White) }
+            IconButton(onClick = { stahniZNas(ctx, o.p, listOf(s)) }) { Icon(Icons.Filled.Download, "Stáhnout do telefonu", tint = Color.White) }
         }
     }
 }

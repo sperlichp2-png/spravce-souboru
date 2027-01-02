@@ -102,6 +102,8 @@ object Nahledy {
         }.getOrNull() ?: b
     }
 
+    fun zeSouboru(f: File): Bitmap? = runCatching { zmensena(f) }.getOrNull()
+
     /** Zmenšení už při čtení: z velké fotky se nikdy nerozbaluje plné rozlišení. */
     private fun zmensena(f: File): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
