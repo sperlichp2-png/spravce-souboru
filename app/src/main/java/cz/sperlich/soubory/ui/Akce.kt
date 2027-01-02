@@ -86,17 +86,17 @@ private fun TlacitkoAkce(ikona: ImageVector, popis: String, modifier: Modifier, 
 @Composable
 fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false) {
     val stav = rememberLazyListState()
-    LaunchedEffect(casti.size) { if (casti.isNotEmpty()) stav.scrollToItem(casti.size - if (domu) 0 else 1) }
+    LaunchedEffect(casti.size) { if (casti.isNotEmpty()) stav.scrollToItem(casti.size - 1) }
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Domeček stojí, posouvá se jen cesta: i z největší hloubky je na jedno klepnutí.
+    if (domu) {
+        IconButton(onClick = { Nav.domu() }, Modifier.padding(start = 4.dp)) { Icon(Icons.Filled.Home, "Úvodní obrazovka", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+    }
     LazyRow(
-        state = stav, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically
+        state = stav, modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(start = if (domu) 0.dp else 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        if (domu) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { Nav.domu() }) { Icon(Icons.Filled.Home, "Úvodní obrazovka", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
-            }
-        }
         itemsIndexed(casti) { i, (nazev, klik) ->
             val posledni = i == casti.lastIndex
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -110,6 +110,7 @@ fun Drobky(casti: List<Pair<String, () -> Unit>>, domu: Boolean = false) {
                 if (!posledni) Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
             }
         }
+    }
     }
 }
 
