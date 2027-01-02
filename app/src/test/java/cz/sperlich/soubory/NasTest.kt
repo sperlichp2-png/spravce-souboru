@@ -68,11 +68,7 @@ class NasTest {
         assertEquals(setOf("Filmy", "a", "b", "Příběh hraček.mkv", "foto.jpg"), vse.map { it.jmeno }.toSet())
         val zadne = ArrayList<VzdSoubor>(); Nas.projdi(ctx, p(), koren, false, { false }) { zadne += it }; assertEquals(0, zadne.size)
         val foto = vse.first { it.jmeno == "foto.jpg" }
-        println("LADIM original ${File(z, "foto.jpg").length()} nas ${foto.velikost}")
-        Nas.fotka(ctx, p(), foto).let { q ->
-            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(q.path, o)
-            println("LADIM ${q.length()} ${o.outWidth}x${o.outHeight} ${o.outMimeType} ${runCatching { android.graphics.BitmapFactory.decodeFile(q.path) }} ${runCatching { Nahledy.zeSouboru(q) }}")
-        }
+        runCatching { Nas.nahled(ctx, p(), foto) }.let { println("LADIM $it"); it.exceptionOrNull()?.stackTrace?.take(12)?.forEach { x -> println("LADIM   $x") } }
         assertTrue(Nas.nahled(ctx, p(), foto)!!.width in 300..512); assertEquals(null, Nas.nahled(ctx, p(), vse.first { it.slozka }))
         val f = Nas.fotka(ctx, p(), foto); assertEquals("foto.jpg", f.name); assertEquals(foto.velikost, f.length())
         // Podruhé z mezipaměti, i když na NAS už není
