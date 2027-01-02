@@ -68,7 +68,7 @@ class NasTest {
         assertEquals(setOf("Filmy", "a", "b", "Příběh hraček.mkv", "foto.jpg"), vse.map { it.jmeno }.toSet())
         val zadne = ArrayList<VzdSoubor>(); Nas.projdi(ctx, p(), koren, false, { false }) { zadne += it }; assertEquals(0, zadne.size)
         val foto = vse.first { it.jmeno == "foto.jpg" }
-        runCatching { Nas.nahled(ctx, p(), foto) }.let { println("LADIM $it"); it.exceptionOrNull()?.stackTrace?.take(12)?.forEach { x -> println("LADIM   $x") } }
+        org.robolectric.Shadows.shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("jpg", "image/jpeg")
         assertTrue(Nas.nahled(ctx, p(), foto)!!.width in 300..512); assertEquals(null, Nas.nahled(ctx, p(), vse.first { it.slozka }))
         val f = Nas.fotka(ctx, p(), foto); assertEquals("foto.jpg", f.name); assertEquals(foto.velikost, f.length())
         // Podruhé z mezipaměti, i když na NAS už není
