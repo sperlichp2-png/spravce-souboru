@@ -189,7 +189,7 @@ class ObrazovkyTest {
 
     @Test fun nasPanelyHledaniFotky() {
         val heslo = System.getenv("NAS_TEST_HESLO").orEmpty(); org.junit.Assume.assumeTrue(heslo.isNotEmpty())
-        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, "")
+        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, ""); Nas.odpojit("ui")
         val dom = try { Nas.domov(c.activity, p) } catch (e: NeznamyServer) { Nas.potvrdit("ui", e.otisk); Nas.domov(c.activity, p) }
         val j = "pan-" + System.nanoTime(); Nas.novaSlozka(c.activity, p, dom, j); Nas.nahrat(c.activity, p, listOf(File(d, "Foto 2.jpg"), File(d, "Foto 10.jpg"), File(d, "Dovolená 2026")), "$dom/$j")
         PripojeniUloziste.proTest(listOf(p)); cz.sperlich.soubory.ui.posledniData = domu()
@@ -249,7 +249,7 @@ class ObrazovkyTest {
 
     @Test fun nasNavigace() {
         val heslo = System.getenv("NAS_TEST_HESLO").orEmpty(); org.junit.Assume.assumeTrue(heslo.isNotEmpty())
-        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, "")
+        val p = Pripojeni("ui", "Malina", "127.0.0.1", 22, "nastest", heslo, ""); Nas.odpojit("ui")
         val dom = try { Nas.domov(c.activity, p) } catch (e: NeznamyServer) { Nas.potvrdit("ui", e.otisk); Nas.domov(c.activity, p) }
         val j = "ui-" + System.nanoTime(); Nas.novaSlozka(c.activity, p, dom, j); Nas.novaSlozka(c.activity, p, "$dom/$j", "Filmy")
         val o = Obr.Nas(p).also { it.dir = "$dom/$j" }; ukaz(o); cekej("Filmy"); snimek("27-nas")

@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 /** Proti skutečnému OpenSSH serveru (na GitHubu ho připraví workflow). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class NasTest {
     @get:Rule val tmp = TemporaryFolder()
     private val ctx: Context get() = RuntimeEnvironment.getApplication()
