@@ -88,6 +88,16 @@ class NasTest {
         Nas.smazat(ctx, p(), listOf(koren to true)); PripojeniUloziste.proTest(emptyList())
     }
 
+    @Test fun sluzbaPrenosu() {
+        // Prázdná fronta: naběhne do popředí a hned se sama ukončí
+        val s = org.robolectric.Robolectric.buildService(PrenosService::class.java).create().startCommand(0, 1)
+        val st = org.robolectric.Shadows.shadowOf(s.get()); assertTrue(st.lastForegroundNotification != null); assertTrue(st.isStoppedBySelf); s.destroy()
+        val t = Prenos("Film.mkv"); Prenosy.seznam.add(t)
+        val b = org.robolectric.Robolectric.buildService(PrenosService::class.java).create().startCommand(0, 1); val bs = org.robolectric.Shadows.shadowOf(b.get()); assertFalse(bs.isStoppedBySelf)
+        b.get().onStartCommand(android.content.Intent().setAction("zrusit"), 0, 2); assertTrue(t.zruseno)
+        Prenosy.seznam.clear(); PrenosService.konec(); assertTrue(bs.isStoppedBySelf); b.destroy(); PrenosService.konec()
+    }
+
     @Test fun rozpracovaneSeUklidi() {
         val d = tmp.newFolder(); val t = Rozpracovane.nove(ctx, d).apply { writeText("půlka") }; File(d, "a.txt").writeText("jedna")
         Rozpracovane.uklid(ctx); assertFalse(t.exists()); assertTrue(File(d, "a.txt").exists())

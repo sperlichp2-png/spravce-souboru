@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -69,7 +71,7 @@ object Prenosy {
             null
         } finally {
             seznam -= t
-            if (seznam.isEmpty()) { Nas.odpojitPrenosy(); runCatching { a.stopService(Intent(a, PrenosService::class.java)) } }
+            if (seznam.isEmpty()) { Nas.odpojitPrenosy(); PrenosService.konec() }
         }
     }
 
@@ -118,19 +120,37 @@ object Prenosy {
     }
 
     // Bez služby by přenos běžel taky, jen by ho systém po odchodu z aplikace mohl ukončit.
-    private fun spustSluzbu(ctx: Context) { runCatching { ctx.startForegroundService(Intent(ctx, PrenosService::class.java)) } }
+    private fun spustSluzbu(ctx: Context) {
+        AppScope.launch {
+            // Chvilkové věci (přejmenování na stejném disku) oznámení nepotřebují.
+            delay(700)
+            if (seznam.isNotEmpty()) runCatching { ctx.startForegroundService(Intent(ctx, PrenosService::class.java)) }
+        }
+    }
 }
 
 /** Drží aplikaci naživu, dokud běží přenos. Práci dělá [Prenosy]. */
 class PrenosService : Service() {
+    /**
+     * Službu smí zastavit jen ona sama, a to až po startForeground. Zastavení zvenku dřív, než naběhne, by Android potrestal pádem aplikace.
+     * stopSelf s číslem navíc nezruší start, který mezitím přišel s dalším přenosem.
+     */
+    companion object {
+        private var bezici: PrenosService? = null
+        fun konec() { bezici?.let { it.stopSelf(it.posledni) } }
+    }
+
+    private var posledni = 0
     private var zamek: PowerManager.WakeLock? = null
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
         if (i?.action == "zrusit") Prenosy.zrusVse()
+        posledni = startId
         runCatching { startForeground(7001, Prenosy.prubeh(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
-        if (Prenosy.seznam.isEmpty()) stopSelf()
+        bezici = this
+        if (Prenosy.seznam.isEmpty()) stopSelf(startId)
         else if (zamek == null) zamek = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spravce:prenos").apply { acquire(6 * 3_600_000L) }
         return START_NOT_STICKY
     }
@@ -138,7 +158,7 @@ class PrenosService : Service() {
     /** Android 15 dává přenosům na pozadí nejvýš 6 hodin denně. */
     override fun onTimeout(startId: Int, fgsType: Int) { Prenosy.zrusVse(); stopSelf() }
 
-    override fun onDestroy() { zamek?.let { if (it.isHeld) it.release() }; zamek = null; super.onDestroy() }
+    override fun onDestroy() { if (bezici === this) bezici = null; zamek?.let { if (it.isHeld) it.release() }; zamek = null; super.onDestroy() }
 }
 
 /** Rozpracované kopie mají skryté jméno. Když telefon uprostřed vypadne, po dalším spuštění se uklidí. */
